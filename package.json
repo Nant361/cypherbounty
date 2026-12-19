@@ -79,7 +79,7 @@
     "web:build": "npm run web:assets && next build frontend --webpack",
     "web:start": "next start frontend -H 127.0.0.1 -p 3097",
     "web:lint": "eslint -c frontend/eslint.config.mjs frontend/src frontend/next.config.mjs backend/shared backend/server --max-warnings=0",
-    "test:web": "tsx --tsconfig frontend/tsconfig.json --test frontend/tests/envelope.test.mjs frontend/tests/activity.test.mjs frontend/tests/deployment.test.mjs frontend/tests/wrapping.test.mjs frontend/tests/receipts.test.mjs frontend/tests/reveal-error.test.mjs",
+    "test:web": "tsx --tsconfig frontend/tsconfig.json --test frontend/tests/draft.test.mjs frontend/tests/envelope.test.mjs frontend/tests/activity.test.mjs frontend/tests/deployment.test.mjs frontend/tests/wrapping.test.mjs frontend/tests/receipts.test.mjs frontend/tests/reveal-error.test.mjs",
     "test:web:offline": "tsx --tsconfig frontend/tsconfig.json --test frontend/tests/registry-offline.test.mjs",
     "test:web:payment": "tsx --tsconfig frontend/tsconfig.json --test --test-name-pattern='pending reservation|reward progress|author can renew' frontend/tests/workflows.test.mjs",
     "test:web:guide": "tsx --tsconfig frontend/tsconfig.json --test frontend/tests/guide.test.mjs",

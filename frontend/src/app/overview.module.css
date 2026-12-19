@@ -7,6 +7,7 @@
 .intro h1 {font-weight:680;font-size:clamp(41px,5.15vw,73px);line-height:1.035;letter-spacing:-.055em}
 .intro h1 span {display:block}
 .intro p {margin-top:24px;max-width:min(92%,515px);font-size:clamp(17px,1.48vw,20px);letter-spacing:-.02em;line-height:1.48}
+.actions {display:none}
 .art {
   z-index:-1;position:absolute;inset:5% 0 3% 43%;overflow:hidden;
   mask-image:linear-gradient(to right,transparent,black 28%);
@@ -44,6 +45,9 @@
   .roles {width:100%;display:grid;grid-template-columns:1fr 1fr}
   .receipt {padding:12px 20px}
   .receipt dl div {min-height:48px}
+}
+@media (max-width:960px) {
+  .actions {display:flex;flex-wrap:wrap;align-items:center;gap:8px 20px;margin-top:20px}
 }
 @media (max-width:760px) {
   .hero {flex-direction:column;align-items:flex-start;padding:0 0 32px}

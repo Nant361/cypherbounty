@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { getProgram } from "@server/programs";
 import { Problem } from "@server/request";
-import { snapshot } from "@server/chain";
+import { publicSnapshot } from "@server/chain";
 import { SelectedProgram } from "@/components/program-switcher";
 import { ProgramDetail } from "@/components/program";
 import { Workspace } from "@/components/workspace";
@@ -35,7 +35,7 @@ export default async function ScopedPage({ params }: Props) {
   if (page && !["workspace", "reports", "rewards", "submit"].includes(page)) notFound();
   const project = await resolve(vault);
   // V2 gets its latest assignment and snapshot together from the program endpoint.
-  const initial = page || project.version === 2 ? undefined : await snapshot(project).catch(() => undefined);
+  const initial = page || project.version === 2 ? undefined : await publicSnapshot(project).catch(() => undefined);
   return <SelectedProgram project={project} publicPage={!page} composing={page === "submit"}>
     {page === "workspace" ? <Workspace/> : page === "reports" ? <ReportsPage/> :
       page === "rewards" ? <RewardsPage/> : page === "submit" ? <SubmitPage/> :

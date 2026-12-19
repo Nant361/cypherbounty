@@ -11,6 +11,7 @@ import { revealError } from "@/lib/reveal-error";
 import timings from "@chain/relay-timings.json";
 import { send, waitForReceipt, withZama, settlement, type Call } from "@/lib/transactions";
 import { useProgram, useProject } from "@/lib/use-program";
+import { useReports } from "@/lib/use-reports";
 import type { Session } from "./wallet";
 import { Retry } from "./common";
 
@@ -49,6 +50,10 @@ function OperationTime({ session, pending }: { session: Session; pending: Pendin
 
 function PendingOperation({ pending, waiting }: { pending: Pending; waiting: boolean }) {
   const { session, run, busy } = useActions();
+  const claim = pending.operation === "Claim";
+  const rewards = useReports(session, "rewards", claim);
+  const mine = claim ? rewards.data?.some(report => report.awardId === pending.award)
+    : session.account === session.project.owner;
   const id = BigInt(pending.id);
   // Prepare only the public outcome. Private balances and signing stay behind explicit wallet actions.
   const proof = useQuery({
@@ -65,14 +70,18 @@ function PendingOperation({ pending, waiting }: { pending: Pending; waiting: boo
       <p>Operation #{pending.id}{pending.award !== zeroHash && <> · Reward <code>{short(pending.award)}</code></>}</p>
       <p role="status">{waiting ? "Check the existing receipt before continuing." :
         busy ? "Waiting for the current wallet action." :
-        ready ? "Zama proof ready. Finalize in your wallet to record the result." :
+        ready ? "Zama proof ready." :
         unavailable ? "Proof unavailable. We’ll check again in 15 seconds while this tab is active." :
         "Checking the public result with Zama…"}</p>
       <OperationTime session={session} pending={pending}/>
-      <p>Any wallet can finalize this operation. You can return here without repeating the transfer.</p>
+      <p>{claim && !mine ? "Anyone can finalize this claim once the proof is ready." :
+        mine ? (claim ? "Step 2 of 2. Finalize this claim to confirm the transfer." :
+        "Finalize in your wallet to record the result.") :
+        "You can wait for the other wallet to finish. Finalizing for them is optional."}
+        {" "}The wallet that finalizes pays testnet gas.</p>
     </div>
     <div className="stack-tight">
-      <button type="button" className="btn" disabled={busy || !ready} onClick={() =>
+      <button type="button" className={mine ? "btn" : "btn secondary"} disabled={busy || !ready} onClick={() =>
         ready && run("Checking the pending operation…", async () => ready, id)}>
         Finalize {pending.operation.toLowerCase()}
       </button>
@@ -286,7 +295,7 @@ export function Reveal({ label, id, kind, onValue }: {
   }
   return <div className="balance">
     <div className="between"><div><span className="subtle">{label}</span>
-      <strong>{shown ? result + " cUSDC" : <><LockKeyhole size={15}/>••••••</>}</strong></div>
+      <strong>{shown ? result + " cUSDCMock" : <><LockKeyhole size={15}/>••••••</>}</strong></div>
       <button className="btn secondary" type="button" disabled={loading || (!shown && !!program.pending)} onClick={click}
         aria-label={(shown ? "Hide " : "Reveal ") + label.toLowerCase()}>
         {shown ? <EyeOff size={16}/> : <Eye size={16}/>}{loading ? "Decrypting…" : shown ? "Hide" : "Reveal"}

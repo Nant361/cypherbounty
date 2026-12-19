@@ -84,10 +84,10 @@ footer {display:flex;align-items:center;justify-content:space-between}
 .columns {display:grid;grid-template-columns:minmax(0,1fr) 34%;gap:40px;align-items:start;margin-top:26px}
 .summary {margin-top:12px;border:1px solid var(--solid);border-radius:12px;padding:22px 22px 14px;box-shadow:0 2px 4px #00000004}
 .summary h2 {font-size:19px;letter-spacing:-.45px}
-.price {margin:15px 0 19px;gap:11px}
+.price {margin:15px 0 19px;gap:9px;flex-wrap:wrap}
 .price .usdc {margin-right:4px;width:44px;height:44px}
 .price strong {font-size:46px;font-weight:680;letter-spacing:-1.6px;line-height:1.15;font-variant-numeric:tabular-nums}
-.price span {font-size:24px;font-weight:630;align-self:flex-end;padding-bottom:2px;letter-spacing:-.65px}
+.price span {font-size:19px;font-weight:590;align-self:center;letter-spacing:-.45px}
 .summary .btn {min-height:46px;font-size:16px;font-weight:580}
 .secure {font-size:13px;justify-content:center;margin-top:10px;gap:7px}
 .facts {margin-top:22px;border-top:1px solid var(--edge);padding-top:10px;font-size:14px}
@@ -159,7 +159,7 @@ body:has(dialog[open]) {overflow:hidden}
   .summary h2 {font-size:23px;font-weight:660}
   .price {margin:20px 0 24px}
   .price strong {font-size:54px}
-  .price span {font-size:28px}
+  .price span {font-size:22px}
   .price .usdc {width:52px;height:52px}
   .summary .btn {min-height:52px;font-size:19px}
   .summary .secure {font-size:15px;gap:9px;margin-top:14px}
@@ -181,7 +181,7 @@ body:has(dialog[open]) {overflow:hidden}
   .columns {grid-template-columns:minmax(0,1fr) 290px;gap:22px}
   .summary {padding:20px 16px 12px}
   .price strong {font-size:38px}
-  .price span {font-size:21px}
+  .price span {font-size:16px}
   .price .usdc {width:36px;height:36px}
   .tabs {gap:0;justify-content:space-between}
   .tabs button {font-size:14px;padding:0 8px}
@@ -235,7 +235,7 @@ body:has(dialog[open]) {overflow:hidden}
   .summary .secure {margin-top:8px}
   .summary .price {margin-top:8px;gap:8px}
   .price strong {font-size:34px}
-  .price span {font-size:20px}
+  .price span {font-size:16px}
   .price .usdc {width:32px;height:32px}
   .tabs button {font-size:14px;padding:0 6px}
   .tab-body .hint {font-size:13px}
@@ -279,6 +279,10 @@ textarea {resize:vertical;min-height:94px}
 .key-strip .row {gap:18px}
 .key-strip,.key-strip button {font-size:13px}
 .reports {margin-top:0}
+.reports .action-hint {font-weight:600;color:var(--ink)}
+.dialog-body {overflow-wrap:anywhere}
+.reports [id^="report-"],.panel[id^="report-"] {scroll-margin-top:14px}
+.panel[data-selected="true"] {border-color:var(--ink)}
 .details {background:var(--bg);padding:20px 24px;border-top:1px solid var(--edge);border-radius:0 0 9px 9px}
 .multiline {white-space:pre-line}
 .details p {margin-top:4px}
@@ -301,7 +305,7 @@ input[type=file] {overflow:hidden;text-overflow:ellipsis}
 .balance strong svg {color:var(--quiet)}
 .balance .between > div {min-width:0}
 .currency {display:flex;gap:12px}
-.currency .unit {display:flex;align-items:center;flex:none;white-space:nowrap;gap:9px;padding:6px 16px;border:1px solid var(--solid);border-radius:8px;background:var(--paper)}
+.currency .unit {display:flex;align-items:center;flex:none;white-space:nowrap;gap:7px;padding:6px 12px;border:1px solid var(--solid);border-radius:8px;background:var(--paper)}
 .currency input {flex:1;width:auto;font-variant-numeric:tabular-nums}
 .unit .usdc {width:22px;height:22px}
 .step {display:flex;align-items:flex-start;gap:14px;border-top:1px solid var(--edge);padding-top:20px}
@@ -407,6 +411,7 @@ input[type=file] {overflow:hidden;text-overflow:ellipsis}
   .reports .item {display:grid;grid-template-columns:1fr auto;gap:6px 12px}
   .reports .item .status {grid-column:1/2;justify-self:start}
   .reports .item svg:last-child {grid-column:2;grid-row:1/3}
-  .currency .unit {padding-inline:10px}
+  .currency .unit {padding-inline:8px;font-size:13px}
+  .currency .unit svg {display:none}
   .balance .btn {padding:0 12px}
 }

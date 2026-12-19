@@ -1,7 +1,10 @@
 // Requires web:seed:release and web:index. Uses only public metadata and read-only chain calls.
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
+import { decodeFunctionData, encodeFunctionResult, getAddress, keccak256, parseAbi, zeroHash } from "viem";
 import relay from "../../backend/packages/chain/deployments/bsc-release.json" with { type: "json" };
+import { tokenAbi } from "../../backend/shared/program.ts";
+import { checkWrappingCall, underlying } from "../src/lib/wrapping.ts";
 import { origin, launch, connect, injectWallet, link, button } from "./browser.mjs";
 import { accessible, layout, screenshot } from "./checks.mjs";
 
@@ -137,4 +140,93 @@ test("settlement stops repeat funding and refunds but keeps review access separa
   await page.setViewportSize({width:390,height:840});
   await layout(page);
   await accessible(page);
+});
+
+test("sponsor prepares only missing test tokens and can reuse the wrapped amount",async t=>{
+  const page = await open(t);
+  await page.setViewportSize({width:320,height:840});
+  const code = "0x123456";
+  const project = {...relay.policy,owner:relay.owner,address:relay.vault,runtimeHash:keccak256(code),triagerEpoch:1};
+  const state = {phase:"Draft",project,pending:null};
+  await page.route(origin+"/api/auth/session",route=>route.fulfill({json:{wallet:project.owner}}));
+  await page.route(origin+"/api/programs",route=>route.fulfill({json:[project]}));
+  await page.route(endpoint,route=>route.fulfill({json:state}));
+  await page.route(endpoint+"/keys",route=>route.fulfill({json:{own:null,reviewer:null}}));
+  const multi = parseAbi(["function aggregate3((address target,bool allowFailure,bytes callData)[] calls) payable returns ((bool success,bytes returnData)[] results)"]);
+  const abi = [...tokenAbi,...parseAbi([
+    "function available() view returns (bytes32)", "function underlying() view returns (address)",
+    "function decimals() view returns (uint8)", "function symbol() view returns (string)",
+    "function rate() view returns (uint256)", "function balanceOf(address) view returns (uint256)",
+    "function allowance(address,address) view returns (uint256)",
+  ])];
+  const reads = {available:zeroHash,confidentialBalanceOf:zeroHash,isOperator:true,underlying,rate:1n,
+    symbol:"cUSDCMock",decimals:6,balanceOf:250000n,allowance:0n};
+  function read(data) {
+    if (data.startsWith("0x82ad56cb")) {
+      const {args:[calls]} = decodeFunctionData({abi:multi,data});
+      return encodeFunctionResult({abi:multi,functionName:"aggregate3",
+        result:calls.map(c=>({success:true,returnData:read(c.callData)}))});
+    }
+    const {functionName} = decodeFunctionData({abi,data});
+    return encodeFunctionResult({abi,functionName,result:reads[functionName]});
+  }
+  const sent = [], receipts = new Map();
+  await injectWallet(page,project.owner,async (method,[tx])=>{
+    assert.equal(method,"eth_sendTransaction");
+    const {functionName,args:[,amount]} = checkWrappingCall(project.owner,getAddress(tx.to),tx.data);
+    sent.push([functionName,amount]);
+    if (functionName==="mint") reads.balanceOf+=amount;
+    if (functionName==="approve") reads.allowance=amount;
+    if (functionName==="wrap") { reads.balanceOf-=amount; reads.allowance=0n; }
+    const hash = keccak256(tx.data);
+    receipts.set(hash,{transactionHash:hash,from:project.owner,to:tx.to,blockNumber:"0x21",
+      blockHash:zeroHash,status:"0x1",logs:[],transactionIndex:"0x0",type:"0x0",gasUsed:"0x1234"});
+    return hash;
+  });
+  await page.route(/^https:\/\//,async route=>{
+    const req = route.request();
+    if (req.method()!=="POST") return route.abort();
+    const {id,method,params} = req.postDataJSON();
+    const responses = {eth_getCode:code,eth_chainId:"0x61",eth_estimateGas:"0x70000",eth_blockNumber:"0x28"};
+    const result = method==="eth_call" ? read(params[0].data) :
+      method==="eth_getTransactionReceipt" ? receipts.get(params[0]) : responses[method];
+    if (result===undefined) return route.abort();
+    return route.fulfill({json:{jsonrpc:"2.0",id,result},headers:{"access-control-allow-origin":"*"}});
+  });
+  await connect(page,path+"/workspace");
+  await page.evaluate(() => {
+    Object.defineProperty(navigator,"clipboard",{value:undefined});
+  });
+  await button(page,"Copy workspace link").click();
+  const invite = page.getByRole("dialog").getByLabel("Workspace link");
+  assert.equal(await invite.inputValue(),origin+path+"/workspace");
+  await page.keyboard.press("Escape");
+  await button(page,"Prepare test tokens").click();
+  const input = page.getByLabel(/Test amount/);
+  await input.fill("11");
+  await page.getByText(/Enter an amount above zero/).waitFor();
+  assert.ok(await button(page,"Mint test tokens").isDisabled());
+  await input.fill("1.25");
+  await page.getByText(/Mint the remaining 1 USDCMock/).waitFor();
+  await layout(page); await accessible(page);
+  await screenshot(page,"sponsor-prepare");
+  await button(page,"Mint test tokens").click();
+  await button(page,"Approve wrap").click();
+  await button(page,"Wrap tokens").waitFor();
+  await input.fill("1");
+  await button(page,"Clear allowance").waitFor();
+  await button(page,"Use approved amount").click();
+  await button(page,"Wrap tokens").click();
+  const amount = page.getByLabel("Amount",{exact:true});
+  await button(page,"Use wrapped amount").waitFor();
+  assert.equal(await amount.inputValue(),"");
+  await button(page,"Use wrapped amount").click();
+  assert.equal(await amount.inputValue(),"1.25");
+  await button(page,"Review deposit").click();
+  await page.getByText(/Deposit 1.25 cUSDCMock/).waitFor();
+  await page.keyboard.press("Escape");
+  await button(page,"Dark mode").click();
+  await layout(page); await accessible(page);
+  await screenshot(page,"sponsor-wrapped");
+  assert.deepEqual(sent,[["mint",1000000n],["approve",1250000n],["wrap",1250000n]]);
 });

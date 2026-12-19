@@ -6,7 +6,7 @@ export function RewardTerms({ project }: { project: Project }) {
     <strong>What you’re signing</strong>
     <p className="subtle">For 30 days, the triager can authorize this wallet for this report.
       Authorization makes your wallet and reward reference public. Your signature grants no token approval.</p>
-    <p className="subtle">Acceptance does not guarantee payment. The sponsor chooses the amount up to {project.cap} cUSDC
+    <p className="subtle">Acceptance does not guarantee payment. The sponsor chooses the amount up to {project.cap} cUSDCMock
       and has {days(project.settlement)} after intake closes to reserve it. Reserved funds remain claimable after settlement.</p>
   </div>;
 }

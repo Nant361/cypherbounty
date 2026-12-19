@@ -23,7 +23,7 @@ function Example({ project }: { project: typeof examples[number] }) {
     <button type="button" className="item program-item" aria-expanded={open} aria-controls={id}
       onClick={()=>setOpen(!open)}>
       <span className="grow"><strong>{project.title}</strong>
-        <small>V{project.version} · <code>{short(project.address)}</code> · Up to {project.cap} cUSDC</small>
+        <small>V{project.version} · <code>{short(project.address)}</code> · Up to {project.cap} cUSDCMock</small>
       </span>
       {open ? <ChevronUp size={18} aria-hidden/> : <ChevronDown size={18} aria-hidden/>}
     </button>

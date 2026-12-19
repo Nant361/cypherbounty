@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { readKey } from "openpgp";
 import { makeKey } from "../src/lib/seal.ts";
+import { short } from "../../backend/shared/program.ts";
 import lab from "../../backend/packages/chain/deployments/bsc-lab.json" with {type:"json"};
 import demo from "../../backend/packages/chain/deployments/bsc-testnet.json" with {type:"json"};
 import web from "../../backend/packages/chain/deployments/bsc-web.json" with {type:"json"};
@@ -24,6 +25,25 @@ async function open(t) {
   t.after(async () => { await context.close(); assert.deepEqual(errors,[]); });
   return page;
 }
+
+test("public intake explains sponsor approval and allows a fresh check before wallet setup",async t=>{
+  const page = await open(t);
+  let keyApproved = false;
+  await page.route(origin+"/api"+base,route=>route.fulfill({json:{phase:"Open",keyRegistered:true,keyApproved}}));
+  await page.goto(origin+"/programs");
+  const labRow = page.locator(".program-item").filter({hasText:lab.policy.title});
+  await labRow.getByText("Waiting for sponsor",{exact:true}).waitFor();
+  await labRow.click();
+  await page.locator("aside").getByText(/sponsor must approve/).waitFor();
+  assert.equal(await link(page,"Submit report").count(),0);
+  await page.setViewportSize({width:390,height:844});
+  await layout(page);
+  await screenshot(page,"waiting-for-sponsor");
+  keyApproved = true;
+  await button(page,"Check again").click();
+  await link(page,"Submit report").click();
+  await button(page.locator("main"),"Connect wallet").waitFor();
+});
 
 test("both live escrows have distinct public policy, activity and scoped navigation",async t=>{
   const page = await open(t);
@@ -76,6 +96,97 @@ test("both live escrows have distinct public policy, activity and scoped navigat
   await button(page,"Overview").click();
   await link(page,"All programs").click();
   await project.waitFor();
+});
+
+test("Lab stays selected through Home and mobile navigation until an explicit Sandbox route",async t=>{
+  const page = await open(t);
+  const main = page.getByRole("navigation",{name:"Main"});
+  const selector = page.getByRole("combobox",{name:"Program"});
+  const home = async () => {
+    await link(page,"CipherBounty").click();
+    await page.waitForURL(origin+"/");
+  };
+  await page.goto(origin+base);
+  await ready(page);
+  await home();
+  await button(main,"Researchers").click();
+  await link(main,"My reports").click();
+  await page.waitForURL(origin+base+"/reports");
+  assert.equal(await selector.inputValue(),lab.vault);
+  assert.ok(await selector.evaluate((el,name)=>el.selectedOptions[0].text.startsWith(name),lab.policy.title));
+
+  await home();
+  await page.reload();
+  await ready(page);
+  await page.setViewportSize({width:320,height:800});
+  await button(page,"Open navigation menu").click();
+  const mobile = page.getByRole("navigation",{name:"Mobile"});
+  await button(mobile,"Projects").click();
+  assert.equal(await link(mobile,"Workspace").getAttribute("href"),base+"/workspace");
+  await button(mobile,"Researchers").click();
+  await link(mobile,"Rewards").click();
+  await page.waitForURL(origin+base+"/rewards");
+  assert.equal(await selector.inputValue(),lab.vault);
+  await layout(page);
+
+  await page.goto(origin+"/reports");
+  await ready(page);
+  assert.equal(await selector.inputValue(),demo.vault);
+  await home();
+  await page.setViewportSize({width:1280,height:900});
+  await button(main,"Researchers").click();
+  assert.equal(await link(main,"My reports").getAttribute("href"),"/reports");
+});
+
+test("the active program on Home is scoped to the connected wallet",async t=>{
+  const page = await open(t);
+  const {recipient,sponsor} = demo.accounts;
+  const attempts = [];
+  await injectWallet(page,recipient,async method=>{attempts.push(method);throw Error("Signing disabled")});
+  await page.route(origin+"/api/auth/session",r=>r.fulfill({json:{wallet:null}}));
+  await page.route(origin+"/api/auth/logout",r=>r.fulfill({json:{ok:true}}));
+  await connect(page,base);
+  await button(page,short(recipient)).waitFor();
+  await link(page,"CipherBounty").click();
+  await page.waitForURL(origin+"/");
+  const nav = page.getByRole("navigation",{name:"Main"});
+  for(const [account,prefix] of [[sponsor,""],[recipient,base]]) {
+    await page.evaluate(address=>window.testSwitchAccount(address),account);
+    await button(page,short(account)).waitFor();
+    await button(nav,"Researchers").click();
+    assert.equal(await link(nav,"Rewards").getAttribute("href"),prefix+"/rewards");
+    await page.keyboard.press("Escape");
+  }
+  assert.deepEqual(attempts,[]);
+});
+
+test("My programs clears on switch or disconnect without hiding public programs",async t=>{
+  const page = await open(t);
+  const {recipient,sponsor} = demo.accounts;
+  const attempts = [];
+  await injectWallet(page,recipient,async method=>{attempts.push(method);throw Error("Signing disabled")});
+  await page.route(origin+"/api/auth/session",r=>r.fulfill({json:{wallet:null}}));
+  await page.route(origin+"/api/auth/logout",r=>r.fulfill({json:{ok:true}}));
+  await connect(page,"/programs");
+  const labRow = page.locator(".program-item").filter({hasText:lab.policy.title});
+  await labRow.waitFor();
+  await button(page,"My programs").click();
+  await labRow.waitFor({state:"hidden"});
+  await page.evaluate(address=>window.testSwitchAccount(address),sponsor);
+  await button(page,"My programs").waitFor();
+  await labRow.waitFor();
+  await page.setViewportSize({width:390,height:844});
+  await page.locator(".program-item .status").filter({hasText:"Checking"}).first().waitFor({state:"hidden"});
+  await layout(page);
+  await accessible(page);
+  await screenshot(page,"program-catalog");
+  await button(page,"My programs").click();
+  await button(page,short(sponsor)).click();
+  await button(page,"Disconnect").click();
+  await button(page,"Connect wallet").waitFor();
+  await labRow.waitFor();
+  assert.equal(await button(page,"Clear filters").count(),0);
+  assert.deepEqual(attempts,[]);
 });
 
 test("the triager and sponsor can compare the full new key fingerprint before approval",async t=>{

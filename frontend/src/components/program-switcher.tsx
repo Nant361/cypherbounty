@@ -1,14 +1,21 @@
 "use client";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useEffect } from "react";
 import { programPath, short, type Project } from "@shared/program";
 import { useCatalog, useProject, ProjectContext, useProgram } from "@/lib/use-program";
+import { rememberProgram } from "@/lib/program-memory";
 import { useIdentity } from "./wallet";
 import { Retry } from "./common";
 
 type Selection = { project: Project; publicPage?: boolean; composing?: boolean; children: React.ReactNode };
 
 export function SelectedProgram({ project, publicPage, composing, children }: Selection) {
+  const { account, isReconnecting } = useIdentity();
+  useEffect(() => {
+    if (!isReconnecting) rememberProgram(account, project.address);
+  }, [account, isReconnecting, project.address]);
+
   if (project.version === 2) return <CurrentAssignment project={project} publicPage={publicPage} composing={composing}>{children}</CurrentAssignment>;
   return <ProjectContext.Provider key={project.address} value={project}>{children}</ProjectContext.Provider>;
 }
@@ -18,8 +25,8 @@ function CurrentAssignment({ project, publicPage, composing, children }: Selecti
   if (publicPage) return <ProjectContext.Provider key={project.address} value={state.data?.project ?? project}>
     {children}
   </ProjectContext.Provider>;
-  // SubmitPage pauses submission while revalidating. Preserve an unsent local draft
-  // across a transient read failure, but discard it on wallet or assignment change.
+  // A transient read error pauses submission. A new assignment remounts the form
+  // so the author must unlock the draft and approve the new recipient.
   if (state.error && !(composing && state.data?.project)) return <div className="page narrow"><Retry retry={state.refetch}
     text="Could not confirm the current triager. Check again after three confirmations."/></div>;
   if (!state.data?.project) return <p className="page narrow" role="status">Confirming program roles…</p>;
@@ -36,7 +43,8 @@ export function ProgramSwitcher({ page }: { page: "workspace" | "reports" | "rew
   const router = useRouter();
   const workspace = page === "workspace";
   const registered = catalog.data ?? [];
-  const all = registered.some(p => p.address === current.address) ? registered : [current, ...registered];
+  const all = registered.some(p => p.address === current.address) ?
+    registered.map(p => p.address === current.address ? current : p) : [current, ...registered];
   const role = (p: Project) => p.owner === account ? "Sponsor" : p.triager === account ? "Triager" :
     p.nominee && p.nominee === account ? "Nominee" : null;
   const options = all.filter(p => !workspace || !account || role(p) || p.address === current.address);
@@ -49,7 +57,7 @@ export function ProgramSwitcher({ page }: { page: "workspace" | "reports" | "rew
             if (next) router.push(programPath(next, page));
           }}>
           {options.map(p => <option key={p.address} value={p.address}>
-            {short(p.address)} · {p.title}{role(p) ? " · " + role(p) : ""}
+            {p.title}{role(p) ? " · " + role(p) : ""} · {short(p.address)}
           </option>)}
         </select>
       </label>

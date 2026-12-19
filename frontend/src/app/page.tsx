@@ -1,4 +1,5 @@
 import Image from "next/image";
+import Link from "next/link";
 import { RolePreview } from "@/components/role-preview";
 import styles from "./overview.module.css";
 
@@ -10,6 +11,10 @@ export default function Home() {
         <p>Researchers send encrypted reports to the project’s triager.
           Sponsors set rewards that Zama checks against a private budget.
           Anyone can verify a payout on BSC Testnet without seeing the amount.</p>
+        <div className={styles.actions}>
+          <Link href="/programs" prefetch={false} className="btn">Explore bounties</Link>
+          <Link href="/programs/new" prefetch={false} className="link">Create program</Link>
+        </div>
       </div>
       <div className={styles.art}>
         <Image src="/escrow.png" alt="" fill sizes="(max-width: 760px) 135vw, (max-width: 1100px) 1200px, 1550px"

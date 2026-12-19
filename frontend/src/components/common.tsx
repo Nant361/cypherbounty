@@ -16,6 +16,7 @@ export function Modal({ title, close, children, heading }: DialogProps & { headi
   useEffect(() => {
     const dialog = ref.current!;
     dialog.showModal();
+    dialog.querySelector<HTMLElement>("[data-initial-focus]")?.focus();
     return () => dialog.close();
   }, []);
   return <dialog ref={ref} onCancel={close} aria-labelledby={heading} aria-label={heading ? undefined : title}

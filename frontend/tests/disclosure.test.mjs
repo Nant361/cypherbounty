@@ -132,6 +132,7 @@ test("three signed-in browsers keep the reviews separate and require fresh conse
     await button(reviewerPage,"Send feedback").click();
     await button(reviewerPage,"Read note").waitFor();
     await button(reviewerPage,"Accept report").click();
+    await button(reviewerPage,"Confirm acceptance").click();
     await button(reviewerPage,"Recommend a reward").click();
     await reviewerPage.locator("[name=severity]").selectOption("Low");
     await reviewerPage.locator("[name=amount]").fill("1");

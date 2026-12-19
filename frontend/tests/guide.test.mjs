@@ -132,6 +132,23 @@ test("desktop navigation supports hover, keyboard and direct resource links",asy
   assert.ok((await page.locator("#receipts").boundingBox()).y>=bar.height);
 });
 
+test("mobile visitors reach the catalog or start a program without opening a wallet",async t=>{
+  const page=await open(t,320,true);
+  const main=page.getByRole("main");
+  await page.route(origin+"/api/programs",r=>r.fulfill({json:[]}));
+  for(const [width,label,path] of [[320,"Explore bounties","/programs"],[390,"Create program","/programs/new"]]) {
+    await page.setViewportSize({width,height:760});
+    await page.goto(origin);
+    await ready(page);
+    const target=link(main,label);
+    const rect=await target.boundingBox();
+    assert.ok(rect && rect.y>=0 && rect.y+rect.height<=760);
+    await target.tap();
+    await page.waitForURL(origin+path);
+    assert.equal(await page.getByRole("dialog").count(),0);
+  }
+});
+
 test("mobile accordion works at 320px and releases the dialog on desktop resize",async t=>{
   const page=await open(t,320,true);
   await page.goto(origin);
@@ -139,7 +156,7 @@ test("mobile accordion works at 320px and releases the dialog on desktop resize"
   await button(page,"Dark mode").tap();
   const menu=button(page,"Open navigation menu");
   const dialog=page.getByRole("dialog",{name:"Navigation"});
-  assert.equal(await link(page,"Explore bounties").count(),0);
+  assert.ok(await link(page.getByRole("main"),"Explore bounties").isVisible());
   await menu.focus();
   await page.keyboard.press("Enter");
   await button(dialog,"Connect wallet").focus();
@@ -304,7 +321,7 @@ test("keyboard focus, anchor navigation, program catalog and BscScan destination
   assert.ok(await link(page,"Skip to content").evaluate(el=>el.matches(":focus-visible")));
   await page.keyboard.press("Enter");
   await page.keyboard.press("Tab");
-  const firstAction=page.locator("main a[href], main button:enabled").first();
+  const firstAction=page.locator("main a[href]:visible, main button:enabled:visible").first();
   assert.ok(await firstAction.evaluate(el=>el.matches(":focus-visible")));
   const payout=examples[0].receipts[2].hash;
   await follow(page,link(page,short(payout)+" · Open Relay payout on BscScan"),explorer+"/tx/"+payout);

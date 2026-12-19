@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useRef, useState, type FormEvent } from "react";
+import { useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowUpRight, CheckCircle2, FileText, LockKeyhole } from "lucide-react";
 import type { Address, Hex } from "viem";
@@ -10,12 +10,14 @@ import { errorLabel, Notice } from "@/lib/api";
 import { deployProgram, estimateDeployment, finishDeployment, pendingKey, restoreDeployment,
   type PendingDeployment } from "@/lib/create-program";
 import { Back, CopyAddress, Dialog } from "./common";
+import { CopyPublic } from "./copy-public";
 import { AuthGate, useIdentity } from "./wallet";
 import { Amount } from "./rewards";
 
 const emptyDraft = { title:"", description:"", scope:"", rules:"", cap:"", settlement:"2", triager:"" };
-type Draft = typeof emptyDraft;
+type Draft = typeof emptyDraft & { testWindow?: boolean };
 type Review = { policy: Policy; cost: string; gas: bigint };
+const subscribeHydration = () => () => {};
 
 function draftKey(owner?: Address) {
   return "cb-policy:97:" + (owner ?? "guest");
@@ -26,7 +28,10 @@ function savedDraft(owner?: Address): Draft {
     const stored = sessionStorage.getItem(draftKey(owner)) ?? sessionStorage.getItem(draftKey());
     if (stored) {
       const draft = JSON.parse(stored);
-      if (Object.keys(emptyDraft).every(key => typeof draft[key] === "string")) return draft;
+      if (Object.keys(emptyDraft).every(key => typeof draft[key] === "string")) {
+        if (draft.settlement === "demo") return { ...draft, settlement: "2", testWindow: true };
+        return { ...draft, testWindow: draft.testWindow === true };
+      }
     }
   } catch { /* Draft storage is optional. */ }
   return emptyDraft;
@@ -39,7 +44,7 @@ function ReviewPolicy({ policy, owner }: { policy: Policy; owner: Address }) {
       <li key={item}>{item}</li>)}</ul></div>
     <div><h3>Rules</h3><p className="multiline">{policy.rules}</p></div>
     <dl className="facts settings">
-      <div><dt>Maximum reward</dt><dd>{policy.cap} cUSDC</dd></div>
+      <div><dt>Maximum reward</dt><dd>{policy.cap} cUSDCMock</dd></div>
       <div><dt>Settlement window</dt><dd>{days(policy.settlement)}</dd></div>
       <div><dt>Sponsor</dt><dd><code>{owner}</code></dd></div>
       <div><dt>Triager</dt><dd><code>{policy.triager}</code></dd></div>
@@ -55,12 +60,17 @@ function Created({ project }: { project: Project }) {
     <h1>Program created</h1>
     <div className="panel stack">
       <div className="row"><CheckCircle2 size={19}/><h2>{project.title}</h2></div>
-      <p>The escrow is registered on BSC Testnet. Share the program link with your triager so they can register a report key.</p>
+      <p>The escrow is registered on BSC Testnet.</p>
       <CopyAddress value={project.address} full/>
       <a className="link proof" target="_blank" rel="noreferrer" href={explorer + "/tx/" + project.deployHash}>
         View deployment on BscScan <ArrowUpRight size={16}/></a>
     </div>
-    <p>Approve the key and finalize a deposit in your workspace to start receiving reports.</p>
+    <div className="stack-tight">
+      <h2>Invite your triager</h2>
+      <p>Send the workspace link to <code>{short(project.triager)}</code> so they can register a report key.
+        You can fund the escrow while you wait. Reports open once you approve the key and finalize a deposit.</p>
+      <div className="row"><CopyPublic project={project}/></div>
+    </div>
     <div className="end-actions">
       <Link href={programPath(project)} className="btn secondary">View program</Link>
       <Link href={programPath(project,"workspace")} className="btn">Open workspace</Link>
@@ -72,6 +82,8 @@ export function CreateProgram() {
   const { account, wallet, signedIn } = useIdentity();
   const cache = useQueryClient();
   const [draft,setDraft] = useState(() => savedDraft(account));
+  const hydrated = useSyncExternalStore(subscribeHydration, () => true, () => false);
+  const testWindow = hydrated && draft.testWindow === true;
   const [review,setReview] = useState<Review>();
   const [pending,setPending] = useState<PendingDeployment | undefined>(() => {
     try { return account ? restoreDeployment(account) : undefined; } catch { return; }
@@ -89,7 +101,7 @@ export function CreateProgram() {
       window.scrollTo({ top: 0 });
     });
   }
-  function change(field: keyof Draft, value: string) {
+  function change<T extends keyof Draft>(field: T, value: Draft[T]) {
     const next = { ...draft, [field]: value };
     setDraft(next);
     try {
@@ -97,7 +109,7 @@ export function CreateProgram() {
       if (account) sessionStorage.removeItem(draftKey());
     } catch { /* All fields still work without session storage. */ }
   }
-  function bind(field: keyof Draft) {
+  function bind(field: keyof typeof emptyDraft) {
     return { name: field, value: draft[field],
       onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => change(field, e.target.value) };
   }
@@ -105,9 +117,10 @@ export function CreateProgram() {
   async function prepare(event: FormEvent) {
     event.preventDefault();
     if (!account || !signedIn || !wallet || lock.current || pending || review) return;
+    const { testWindow, ...terms } = draft;
     const parsed = policySchema(account).safeParse({
-      ...draft, version: 2, scope: draft.scope.split(/\r?\n/).map(s => s.trim()).filter(Boolean),
-      settlement: draft.settlement === "demo" ? 300 : Number(draft.settlement) * 86400,
+      ...terms, version: 2, scope: draft.scope.split(/\r?\n/).map(s => s.trim()).filter(Boolean),
+      settlement: testWindow ? 300 : Number(draft.settlement) * 86400,
     });
     if (!parsed.success) { setError(parsed.error.issues[0].message); return; }
     lock.current = true;
@@ -180,12 +193,12 @@ export function CreateProgram() {
                   maxLength={42} placeholder="0x…"/>
                   <small>Choose a separate wallet. A replacement must accept the role and receive a new key approval.</small></label>
                 <Amount label="Maximum reward per report" value={draft.cap} onChange={v => change("cap",v)}/>
-                {draft.settlement !== "demo" && <label>Settlement window (days)<input {...bind("settlement")} type="number" required min={1} max={365} step={1}/>
+                {!testWindow && <label>Settlement window (days)<input {...bind("settlement")} type="number" required min={1} max={365} step={1}/>
                   <small>After intake closes, allow 1 to 365 days for final reviews before unreserved funds can be returned.</small></label>}
-                <label className="check"><input type="checkbox" checked={draft.settlement === "demo"}
-                  onChange={e => change("settlement",e.target.checked ? "demo" : "2")}/>
+                <label className="check"><input type="checkbox" checked={testWindow}
+                  onChange={e => change("testWindow",e.target.checked)}/>
                   Use a five-minute window for a test run</label>
-                {draft.settlement === "demo" && <p>After intake closes you’ll have just five minutes to reserve rewards.
+                {testWindow && <p>After intake closes you’ll have just five minutes to reserve rewards.
                   Unreserved reports will lose eligibility.</p>}
               </section>
             </fieldset>

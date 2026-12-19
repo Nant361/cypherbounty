@@ -4,12 +4,14 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { ArrowRight, FileText, LayoutDashboard, LockKeyhole, Minus, Play, Plus, Receipt, Wallet, X } from "lucide-react";
 import { useCatalog } from "@/lib/use-program";
+import { lastProgramPath, rememberProgram } from "@/lib/program-memory";
+import { purgeExpiredDrafts } from "@/lib/report-draft";
+import { sandbox } from "@shared/program";
 import { Bnb, Modal } from "./common";
-import { WalletButton } from "./wallet";
+import { useIdentity, WalletButton } from "./wallet";
 import styles from "./navbar.module.css";
 
-function sections(pathname: string) {
-  const program = pathname.match(/^\/programs\/0x[a-fA-F0-9]{40}(?=\/|$)/)?.[0] ?? "";
+function sections(program: string) {
   return [
     { name: "Projects", links: [
       { href: program + "/workspace", label: "Workspace", icon: LayoutDashboard },
@@ -33,13 +35,26 @@ function CreateLink({ children }: { children: React.ReactNode }) {
   return catalog.error ? null : children;
 }
 
-type Disclosure = { name: string; hover: boolean };
+type Disclosure = { name: string; hover: boolean; program: string };
 
 export function Navbar({ pathname }: { pathname: string }) {
+  const { account, isReconnecting } = useIdentity();
+  const scoped = pathname.match(/^\/programs\/0x[a-fA-F0-9]{40}(?=\/|$)/)?.[0];
+  const sandboxPage = ["/workspace", "/reports", "/rewards", "/submit"].includes(pathname);
   const [mobile, setMobile] = useState(false);
   const [open, setOpen] = useState<Disclosure>();
   const desktop = useRef<HTMLElement>(null);
   const menu = useRef<HTMLButtonElement>(null);
+  useEffect(() => { purgeExpiredDrafts(); }, []);
+  useEffect(() => {
+    if (sandboxPage && !isReconnecting) rememberProgram(account, sandbox.address);
+  }, [account, isReconnecting, sandboxPage]);
+
+  function show(name: string, hover: boolean) {
+    const program = scoped ?? (sandboxPage ? "" : lastProgramPath(account));
+    setOpen({ name, hover, program });
+  }
+
   function close() {
     setOpen(undefined);
     setMobile(false);
@@ -75,14 +90,14 @@ export function Navbar({ pathname }: { pathname: string }) {
   }, [open, mobile]);
 
   function groups() {
-    return sections(pathname).map(({ name, links }) => {
+    return sections(scoped ?? open?.program ?? "").map(({ name, links }) => {
       const expanded = open?.name === name;
       const id = "nav-" + name;
       const active = links.some(link => link.href === pathname);
       return <div key={name} className={styles.group}
         onPointerEnter={event => {
           if (mobile || event.pointerType !== "mouse" || expanded || desktop.current?.querySelector("a:focus-visible")) return;
-          setOpen({ name, hover: true });
+          show(name, true);
         }}
         onPointerLeave={() => {
           if (expanded && open.hover && !desktop.current?.querySelector("a:focus-visible")) setOpen(undefined);
@@ -91,7 +106,7 @@ export function Navbar({ pathname }: { pathname: string }) {
           if (!mobile && expanded && !event.currentTarget.contains(event.relatedTarget)) setOpen(undefined);
         }}>
         <button className={styles.trigger} aria-expanded={expanded} aria-controls={id} data-current={active}
-          onClick={() => setOpen(expanded && !open.hover ? undefined : { name, hover: false })}>
+          onClick={() => expanded && !open.hover ? setOpen(undefined) : show(name, false)}>
           {name}
           {mobile && (expanded ? <Minus size={18} aria-hidden/> : <Plus size={18} aria-hidden/>)}
         </button>

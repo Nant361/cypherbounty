@@ -6,6 +6,7 @@ import { launch, origin, button, link, connect, injectWallet, signIn } from "./b
 import { ready, layout, accessible, screenshot } from "./checks.mjs";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { hexToString, isAddressEqual } from "viem";
+import { createSiweMessage } from "viem/siwe";
 
 const deployed = JSON.parse(readFileSync("backend/packages/chain/deployments/bsc-testnet.json", "utf8"));
 const web = JSON.parse(readFileSync("backend/packages/chain/deployments/bsc-web.json", "utf8"));
@@ -49,11 +50,22 @@ async function open(t, options = {}) {
   return page;
 }
 
+async function openReadySandbox(page) {
+  // The seed has no triager key. Prime the program query through the catalog so
+  // the server-rendered snapshot cannot mask the ready-state fixture.
+  await page.route(origin+"/api/program", route=>route.fulfill({json:{phase:"Open", keyRegistered:true}}));
+  await page.goto(origin+"/programs");
+  const row = page.locator(".program-item").filter({hasText:"CipherBounty Sandbox"});
+  await row.getByText("Open",{exact:true}).waitFor();
+  await row.click();
+  await page.waitForURL(sandbox);
+  await ready(page);
+}
+
 test("program page has readable desktop and mobile layouts in both themes", async t => {
   const page = await open(t, { reducedMotion: "reduce" });
   console.log("Chrome", browser.version());
-  await page.goto(sandbox);
-  await ready(page);
+  await openReadySandbox(page);
   await link(page,"Submit report").waitFor();
   assert.equal(await page.title(), "CipherBounty Sandbox | CipherBounty");
   assert.equal(await page.locator(".landscape img").getAttribute("fetchpriority"), "high");
@@ -81,8 +93,7 @@ test("program page has readable desktop and mobile layouts in both themes", asyn
 
 test("scope, rules, confirmed sandbox events, explorer destinations, catalog and wallet gates", async t => {
   const page = await open(t, { permissions: ["clipboard-read", "clipboard-write"] });
-  await page.goto(sandbox);
-  await ready(page);
+  await openReadySandbox(page);
   await button(page,"View scope").click();
   await page.getByRole("heading", {name:"Out of scope"}).waitFor();
   await button(page,"Overview").click();
@@ -226,33 +237,52 @@ test("mobile menu, dialog keyboard operation and visible focus", async t => {
   }
 });
 
-test("interrupted key registration retries with the same fingerprint and waits for the triager", async t => {
+test("interrupted key registration waits for intake and supports a guarded reset or same-key retry", async t => {
   const page = await open(t,{viewport:{width:390,height:844}});
   const author = privateKeyToAccount(generatePrivateKey());
   const pass = randomBytes(18).toString("hex");
   let registered = null;
+  let keyRegistered = false, reviewer = null;
   const requests = [];
+  const challenge = createSiweMessage({address:author.address, chainId:97, scheme:"http",
+    domain:new URL(origin).host, version:"1", uri:origin, nonce:randomBytes(16).toString("hex")});
+  await page.route(origin+"/api/auth/nonce",r=>r.fulfill({json:{message:challenge}}));
+  await page.route(origin+"/api/auth/verify",r=>r.fulfill({json:{wallet:author.address}}));
   await injectWallet(page, author.address, async (method, [hex, from]) => {
     assert.equal(method,"personal_sign");
     assert.ok(isAddressEqual(from,author.address));
     const message = hexToString(hex);
+    if (message === challenge) return author.signMessage({message});
     assert.ok(message.startsWith("Register my CipherBounty report encryption key."));
     requests.push(message);
-    if (requests.length === 1) throw Error("User rejected signature");
+    if (requests.length <= 2) throw Error("User rejected signature");
     return author.signMessage({message});
   });
-  await page.route(origin+"/api/auth/session",route=>route.fulfill({json:{wallet:author.address}}));
-  await page.route(origin+"/api/program",route=>route.fulfill({json:{phase:"Open"}}));
-  await page.route(origin+"/api/keys",route=>{
+  const registration = Promise.withResolvers();
+  const context = page.context();
+  await context.route(origin+"/api/auth/session",route=>route.fulfill({json:{wallet:author.address}}));
+  await context.route(origin+"/api/program",route=>route.fulfill({json:{phase:"Open",keyRegistered}}));
+  await context.route(origin+"/api/keys",async route=>{
     if (route.request().method()==="POST") {
       const data = route.request().postDataJSON();
       assert.deepEqual(Object.keys(data).sort(),["armor","signature"]);
       assert.ok(data.armor.startsWith("-----BEGIN PGP PUBLIC KEY BLOCK-----"));
-      registered = {...data,wallet:author.address,fingerprint:requests[1].split("Fingerprint ")[1]};
+      await registration.promise;
+      registered = {...data,wallet:author.address,fingerprint:requests.at(-1).split("Fingerprint ")[1]};
     }
-    return route.fulfill({json:{own:registered,reviewer:null}});
+    return route.fulfill({json:{own:registered,reviewer}});
   });
-  await connect(page,"/submit");
+  await page.goto(origin + "/submit");
+  await page.getByText("Waiting for triager",{exact:true}).waitFor();
+  assert.equal(await button(page.locator("main"),"Connect wallet").count(),0);
+  keyRegistered = true;
+  await button(page,"Check again").click();
+  await button(page.locator("main"),"Connect wallet").click();
+  await button(page,"Browser wallet").click();
+  await page.getByText("Waiting for the triager’s key",{exact:true}).waitFor();
+  assert.equal(await page.locator("[name=passphrase]").count(),0);
+  reviewer = {wallet:deployed.accounts.triager};
+  await button(page,"Check again").click();
   await button(page,"Dark mode").click();
   await page.locator("[name=passphrase]").fill(pass);
   await page.locator("[name=confirm]").fill(pass+"x");
@@ -263,11 +293,56 @@ test("interrupted key registration retries with the same fingerprint and waits f
   await button(page,"Create and sign key").click();
   await page.getByText(/wallet declined/).waitFor();
   assert.equal(registered,null);
+  await page.getByText("Finish key registration").waitFor();
+  await layout(page);
+  await accessible(page);
+  await screenshot(page,"key-registration-pending");
+  await button(page,"Start over").click();
+  await button(page,"Cancel").click();
+  const storageKey = "cipherbounty:pgp:" + deployed.vault + ":" + author.address;
+  const draftKey = "cipherbounty:draft:97:" + deployed.vault + ":" + author.address;
+  const hasKey = () => page.evaluate(name => !!localStorage.getItem(name), storageKey);
+  assert.equal(await hasKey(),true);
+  await page.evaluate(name => localStorage.setItem(name,"draft exists"),draftKey);
+  await button(page,"Start over").click();
+  await button(page,"Discard unregistered key").click();
+  await page.getByText(/encrypted draft exists/).waitFor();
+  assert.equal(await hasKey(),true);
+  await page.evaluate(name => localStorage.removeItem(name),draftKey);
+  await button(page,"Start over").click();
+  await button(page,"Discard unregistered key").click();
+  await page.getByText("Create a report key").waitFor();
+  assert.equal(await hasKey(),false);
   await page.locator("[name=passphrase]").fill(pass);
-  await button(page,"Sign and register key").click();
-  await button(page,"Check again").waitFor();
-  assert.equal(requests.length,2);
-  assert.ok(requests[0]===requests[1]);
+  await page.locator("[name=confirm]").fill(pass);
+  await button(page,"Create and sign key").click();
+  await page.getByText(/wallet declined/).waitFor();
+  await page.reload();
+  await page.getByText("Finish key registration").waitFor();
+  // Both tabs see a pending key. Hold the registration POST while the other
+  // tab tries to discard it, then confirm that the registered key survives.
+  const other = await context.newPage();
+  other.setDefaultTimeout(10000);
+  await injectWallet(other, author.address, () => { throw Error("Unexpected signature"); });
+  await other.addInitScript(() => sessionStorage.setItem("test-connected","yes"));
+  await other.goto(origin+"/submit");
+  await button(other,"Start over").click();
+  await page.locator("[name=passphrase]").fill(pass);
+  const posting = page.waitForRequest(req => req.method()==="POST" && req.url()===origin+"/api/keys");
+  try {
+    await button(page,"Sign and register key").click();
+    await posting;
+    await button(other,"Discard unregistered key").click();
+    await other.waitForFunction(async name => (await navigator.locks.query()).pending.some(l=>l.name===name),storageKey);
+    assert.equal(await hasKey(),true);
+  } finally { registration.resolve(); }
+  await button(other,"Unlock key").waitFor();
+  assert.equal(await hasKey(),true);
+  await other.close();
+  await page.getByLabel("Title",{exact:true}).waitFor();
+  assert.equal(requests.length,3);
+  assert.ok(requests[0]!==requests[1]);
+  assert.ok(requests[1]===requests[2]);
   await layout(page);
   await accessible(page);
   const download = page.waitForEvent("download");
@@ -275,9 +350,57 @@ test("interrupted key registration retries with the same fingerprint and waits f
   const backup = await download;
   assert.ok(backup.suggestedFilename().endsWith(".asc"));
   assert.equal(await backup.failure(),null);
-  await button(page,"Check again").click();
+  await page.locator("[name=title]").fill("Partially filled synthetic report");
+  await page.getByText(/Draft saved/).waitFor();
+  await page.reload();
   await button(page,"Unlock key").waitFor();
+  assert.equal(await button(page,"Start over").count(),0);
   assert.equal(await page.getByLabel("Title",{exact:true}).count(),0);
+  await page.locator("[name=passphrase]").fill(pass);
+  await button(page,"Unlock key").click();
+  await page.getByText(/Draft restored/).waitFor();
+  assert.equal(await page.locator("[name=title]").inputValue(),"Partially filled synthetic report");
+  // Simulate auth expiry before the latest evidence finishes saving.
+  await page.locator("[name=evidence]").setInputFiles({name:"note.txt",mimeType:"text/plain",buffer:Buffer.from("Example")});
+  await page.evaluate(wallet=>window.dispatchEvent(new CustomEvent("cb-expired",{detail:wallet})),author.address);
+  await button(page,"Sign in").waitFor();
+  assert.equal(await page.locator("[name=title]").count(),0);
+  await signIn(page);
+  await page.locator("[name=passphrase]").fill(pass);
+  await button(page,"Unlock key").click();
+  await page.getByText(/Draft restored/).waitFor();
+  assert.equal(await page.locator("[name=evidence]").evaluate(el=>el.files[0].text()),"Example");
+  await button(page,"Discard draft").click();
+  await button(page,"Delete draft").click();
+  await button(page,"Discard draft").waitFor({state:"detached"});
+  assert.equal(await page.locator("[name=title]").inputValue(),"");
+  assert.equal(await page.evaluate(name => localStorage.getItem(name) === null,draftKey),true);
+  assert.equal(requests.length,3);
+});
+
+test("interrupted registration keeps the local key if the server now reports it registered", async t => {
+  const page = await open(t, {viewport:{width:320,height:760}});
+  const {address} = privateKeyToAccount(generatePrivateKey());
+  const storage = "cipherbounty:pgp:" + deployed.vault + ":" + address;
+  let registered = false;
+  const requests = [];
+  await injectWallet(page,address,async method => { requests.push(method); throw Error("Signing disabled"); });
+  await page.addInitScript(name => localStorage.setItem(name,"synthetic-key-marker"),storage);
+  await page.route(origin+"/api/auth/session",route=>route.fulfill({json:{wallet:address}}));
+  await page.route(origin+"/api/program",route=>route.fulfill({json:{phase:"Open",keyRegistered:true}}));
+  await page.route(origin+"/api/keys",route=>route.fulfill({json:{
+    own:registered ? {wallet:address} : null,reviewer:{wallet:deployed.accounts.triager},
+  }}));
+  await connect(page,"/submit");
+  await button(page,"Start over").click();
+  await layout(page);
+  await accessible(page);
+  registered = true;
+  await button(page,"Discard unregistered key").click();
+  await button(page,"Unlock key").waitFor();
+  assert.equal(await button(page,"Start over").count(),0);
+  assert.equal(await page.evaluate(name=>localStorage.getItem(name)==="synthetic-key-marker",storage),true);
+  assert.deepEqual(requests,[]);
 });
 
 test("wrong network, SIWE, account switch and disconnect clear private state without transactions", async t => {

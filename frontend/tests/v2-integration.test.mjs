@@ -11,6 +11,7 @@ import { policyHash } from "../../backend/shared/policy.ts";
 import { publicationStatement } from "../../backend/shared/correspondence.ts";
 import { testProgram, isolatedDatabase } from "./isolated.mjs";
 import { launch, button, connect, injectWallet, signIn, link } from "./browser.mjs";
+import { screenshot } from "./checks.mjs";
 import { awardChain } from "./v2-chain.mjs";
 
 const origin = "http://127.0.0.1:3099";
@@ -50,6 +51,7 @@ test("one V2 browser award passes through private review, revision, claim, opt-i
   const network = await awardChain(seed,project,author.address,origin);
   const dir = await mkdtemp("v2-test-");
   let app,browser,report;
+  const consent = Promise.withResolvers();
   const errors = network.errors;
   try {
     app = await runApp(dir,network.url);
@@ -93,6 +95,7 @@ test("one V2 browser award passes through private review, revision, claim, opt-i
           assert.equal(getAddress(data.message.recipient),author.address);
           assert.equal(getAddress(data.domain.verifyingContract),project.address);
           assert.equal(Number(data.domain.chainId),97);
+          await consent.promise;
           return wallet.signTypedData(data);
         }
         assert.equal(method,"personal_sign");
@@ -118,18 +121,67 @@ test("one V2 browser award passes through private review, revision, claim, opt-i
       await button(page,create?"Create and sign key":"Unlock key").click();
       await button(page,"Save backup").waitFor();
     }
+    const readiness = async () => {
+      const state = await fetch(api).then(r=>r.json());
+      assert.ok(!("reviewer" in state || "armor" in state || "fingerprint" in state));
+      return [state.phase, state.keyRegistered, state.keyApproved];
+    };
+    assert.deepEqual(await readiness(), ["Open",false,false]);
     const reviewer = await login(triager);
     await key(reviewer,triager,true);
+    assert.deepEqual(await readiness(), ["Open",true,false]);
+    await reviewer.getByText("Waiting for sponsor",{exact:true}).waitFor({timeout:6000});
     const owner = await login(sponsor);
     await button(owner,"Review key").click();
     await button(owner,"Approve key").click();
     await owner.getByText(/Triager key approved/).waitFor();
-    await button(owner,"Reviews").click();
+    assert.deepEqual(await readiness(), ["Open",true,true]);
+    await button(reviewer,"Refresh").click();
+    await reviewer.getByText("No reports yet",{exact:true}).waitFor({timeout:6000});
+    await button(reviewer,"Copy fingerprint").waitFor({state:"detached",timeout:6000});
+    await button(owner,"Set up recommendation key").click();
     await key(owner,sponsor,true);
 
     const writer = await login(author);
+    await writer.setViewportSize({width:390,height:844});
     await key(writer,author,true);
     await writer.locator("[name=title]").fill(title);
+    const draftName = "cipherbounty:draft:97:" + project.address + ":" + author.address;
+    const evidence = writer.locator("[name=evidence]");
+    await evidence.setInputFiles({name:"invalid.dat",mimeType:"application/octet-stream",buffer:Buffer.from("Sample")});
+    await writer.getByText(/Check the file type/).waitFor();
+    await button(writer,"Remove evidence").click();
+    await writer.getByText(/Draft saved/).waitFor();
+    assert.equal(await writer.locator("[name=title]").inputValue(),title);
+    assert.equal(await evidence.evaluate(el=>el.files.length),0);
+    await evidence.setInputFiles({name:"example.txt",mimeType:"text/plain",buffer:Buffer.from("Sample attached note.")});
+    await writer.locator("textarea[name=description]").fill("The local sandbox label was delayed.");
+    await button(writer,"Lock").click();
+    await button(writer,"Unlock key").waitFor();
+    assert.equal(await writer.locator("[name=title]").count(),0);
+    assert.equal(await writer.evaluate(([name,title])=>{
+      const saved = localStorage.getItem(name);
+      return !!saved && !saved.includes(title) && !saved.includes("example.txt") && !saved.includes("Sample attached note.");
+    },[draftName,title]),true);
+    await key(writer,author);
+    await writer.getByText(/Draft restored/).waitFor();
+    assert.equal(await writer.locator("[name=title]").inputValue(),title);
+    assert.equal(await writer.locator("textarea[name=description]").inputValue(),"The local sandbox label was delayed.");
+    assert.equal(await evidence.evaluate(el=>el.files[0].text()),"Sample attached note.");
+    await screenshot(writer,"draft-restored");
+    await button(writer,"Discard draft").click();
+    await button(writer.getByRole("dialog"),"Cancel").click();
+    assert.equal(await writer.locator("[name=title]").inputValue(),title);
+    // Expire only the test author's session in the isolated database.
+    const expired = await db.query("UPDATE sessions SET expires_at=now() WHERE wallet=$1",[author.address]);
+    assert.equal(expired.rowCount,1);
+    await writer.reload();
+    await button(writer.locator("main"),"Sign in").waitFor();
+    assert.equal(await writer.locator("[name=title]").count(),0);
+    await signIn(writer);
+    await key(writer,author);
+    await writer.getByText(/Draft restored/).waitFor();
+    assert.equal(await evidence.evaluate(el=>el.files[0].name),"example.txt");
     await writer.locator("[name=scope]").selectOption("Receipt");
     await writer.locator("[name=severity]").selectOption("Low");
     await writer.locator("textarea[name=description]").fill("The local sandbox label was delayed.");
@@ -137,13 +189,22 @@ test("one V2 browser award passes through private review, revision, claim, opt-i
     await writer.getByText(/Acceptance does not guarantee payment/).waitFor();
     await writer.getByRole("checkbox").check();
     await button(writer,"Encrypt & submit").click();
+    await writer.getByText("Confirm reward consent in wallet…",{exact:true}).waitFor();
+    await button(writer,"Lock").click();
+    assert.ok(await writer.locator("[name=title]").isVisible());
+    consent.resolve();
     await writer.getByText("Report submitted",{exact:true}).waitFor();
+    assert.equal(await writer.evaluate(name=>localStorage.getItem(name)===null,draftName),true);
+    assert.equal(await link(writer,"View my reports").getAttribute("href"),path+"/reports#report-"+report.id);
+    await screenshot(writer,"submission-receipt");
     const row = page => page.locator("button.item").filter({hasText:report.id.slice(0,8)});
     await button(reviewer,"Refresh").click();
     await row(reviewer).click();
     await reviewer.getByText(title,{exact:true}).waitFor();
     await button(reviewer,"Start review").click();
     await button(reviewer,"Accept report").click();
+    await reviewer.getByRole("dialog").getByText(title,{exact:true}).waitFor();
+    await button(reviewer,"Confirm acceptance").click();
     await button(reviewer,"Recommend a reward").click();
     await reviewer.locator("[name=severity]").selectOption("Low");
     await reviewer.locator("[name=amount]").fill("70");
@@ -163,9 +224,21 @@ test("one V2 browser award passes through private review, revision, claim, opt-i
     }
     await button(owner,"Rewards").click();
     await sponsorReview();
-    await button(owner,"Rewards").click();
+    await button(owner,"Review reward").click();
+    await owner.locator('section[data-selected="true"]').getByText("Report "+report.id.slice(0,8)).waitFor();
     async function reserve(amount,result) {
       await owner.getByLabel("Reward amount",{exact:true}).fill(amount);
+      const count = network.receipts.size;
+      await button(owner,"Review reservation").click();
+      const dialog = owner.getByRole("dialog");
+      await dialog.getByText(author.address,{exact:true}).waitFor();
+      await dialog.getByText(amount+" cUSDCMock",{exact:true}).waitFor();
+      await dialog.getByText(new RegExp(report.id.slice(0,8))).waitFor();
+      await button(dialog,"Cancel").click();
+      assert.equal(network.receipts.size,count);
+      assert.equal(await owner.getByLabel("Reward amount",{exact:true}).inputValue(),amount);
+      await button(owner,"Review reservation").click();
+      if(amount==="1")await screenshot(owner,"reserve-review",{fullPage:false});
       await button(owner,"Reserve reward").click();
       await button(owner,"Finalize reservation").click();
       await owner.getByText(result,{exact:true}).waitFor();
@@ -174,16 +247,21 @@ test("one V2 browser award passes through private review, revision, claim, opt-i
     await reserve("1","Reserved");
     await link(writer,"View my reports").click();
     await key(writer,author);
-    await row(writer).click();
+    await writer.getByText(title,{exact:true}).waitFor();
+    assert.equal(await row(writer).getAttribute("aria-expanded"),"true");
+    assert.equal(await link(writer,"Check rewards").getAttribute("href"),path+"/rewards#report-"+report.id);
     await link(writer,"Check rewards").click();
+    await writer.locator('section[data-selected="true"]').getByText("Report "+report.id.slice(0,8)).waitFor();
     async function reveal(label) {
       const balance = writer.locator(".balance").filter({hasText:label});
       await button(balance,"Reveal "+label.toLowerCase()).click();
-      await balance.getByText("1 cUSDC",{exact:true}).waitFor();
+      await balance.getByText("1 cUSDCMock",{exact:true}).waitFor();
       await button(balance,"Hide "+label.toLowerCase()).click();
     }
     await reveal("Reserved reward");
     await button(writer,"Claim reward").click();
+    await writer.getByText(/Step 2 of 2/).waitFor();
+    await screenshot(writer,"finalize-claim");
     await button(writer,"Finalize claim").click();
     await reveal("Transferred reward");
     await button(writer,"Add to private reputation").click();

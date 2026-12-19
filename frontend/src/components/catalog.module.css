@@ -4,7 +4,7 @@
 .summary button[aria-pressed=true] {border-color:var(--ink)}
 .list {list-style:none;padding:0}
 .columns,.directory .list .row {
-  display:grid;grid-template-columns:minmax(0,1fr) minmax(210px,30%) 124px 18px;
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(180px,30%) 168px 18px;
   align-items:center;justify-items:start;gap:16px;padding-inline:20px;
 }
 .columns {

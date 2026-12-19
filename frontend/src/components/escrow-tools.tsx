@@ -7,9 +7,10 @@ import { chain } from "@shared/network";
 import { display, escrowAt, short, token } from "@shared/program";
 import { wrappingCall, wrappingState } from "@/lib/wrapping";
 import { CopyAddress, Dialog, Retry } from "./common";
+import { CopyPublic } from "./copy-public";
 import { useActions } from "./transactions";
 
-export function PrepareTokens() {
+export function PrepareTokens({ onWrapped }: { onWrapped: (amount: string) => void }) {
   const [open,setOpen] = useState(false);
   const [value,setValue] = useState("");
   const { session, busy, run, program } = useActions();
@@ -23,13 +24,26 @@ export function PrepareTokens() {
   const valid = amount > 0n && amount <= 10_000_000n;
   const prepare = (action: "mint" | "approve" | "wrap", request = amount) =>
     run("Checking test tokens…", async () => wrappingCall(action,account,request));
-  const active = query.data && query.data.allowance > 0n;
+  const { balance = 0n, allowance = 0n } = query.data ?? {};
+  const missing = amount > balance ? amount - balance : 0n;
+  const clear = allowance > 0n && allowance !== amount;
+  const ready = valid && missing === 0n && amount === allowance;
+  async function wrap() {
+    if (!ready || !await prepare("wrap")) return;
+    onWrapped(display(amount));
+    setValue("");
+    setOpen(false);
+  }
   return <section className="stack-tight">
-    <button className="link setup-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+    <div className="step"><span className="step-no">1</span><div className="grow">
+      <h3>Get cUSDCMock</h3>
+      <p>Already have wrapped tokens? Go to step 2. Otherwise, mint, approve and wrap test tokens here.</p>
+    </div></div>
+    <button className="link setup-toggle" aria-expanded={open} disabled={busy || !!program.pending}
+      onClick={() => setOpen(!open)}>
       {open ? "Hide test token setup" : "Prepare test tokens"}</button>
-    {open && <div className="panel stack">
-      <div><h2>Wrap USDCMock</h2>
-        <p>Mint, approval and wrapping amounts are public on BSC Testnet. The confidential wrapper issues one cUSDCMock per USDCMock.</p></div>
+    {open && <div className="stack">
+      <p>Mint, approval and wrap amounts are public on BSC Testnet. You receive one cUSDCMock per USDCMock.</p>
       {query.error ? <Retry retry={query.refetch} text="Could not verify the mock token or its wrapper."/> :
         !query.data ? <p role="status">Checking USDCMock…</p> :
         <fieldset className="stack" disabled={busy || !!program.pending || query.isFetching}>
@@ -41,15 +55,18 @@ export function PrepareTokens() {
             maxLength={10} placeholder="0.00" onChange={e => setValue(e.target.value)}/>
             <small>Up to 10 tokens per transaction. Each step needs wallet confirmation.</small></label>
           {!!value && !valid && <p role="alert">Enter an amount above zero and up to 10 with at most six decimals.</p>}
-          <div className="row">
-            <button className="btn secondary" disabled={!valid} onClick={() => prepare("mint")}>Mint test tokens</button>
-            {active && query.data.allowance !== amount ?
-              <button className="btn secondary" onClick={() => prepare("approve",0n)}>Clear allowance</button> :
-              <button className="btn secondary" disabled={!valid || query.data.balance < amount || !!active}
-                onClick={() => prepare("approve")}>Approve wrap</button>}
-            <button className="btn" disabled={!valid || query.data.balance < amount || query.data.allowance !== amount}
-              onClick={async () => { if (await prepare("wrap")) setValue(""); }}>Wrap tokens</button>
-          </div>
+          {clear && allowance <= 10_000_000n && <button type="button" className="link setup-toggle"
+            onClick={() => setValue(display(allowance))}>Use approved amount</button>}
+          {valid && <p role="status">{missing > 0n ? "Mint the remaining " + display(missing) + " USDCMock." :
+            clear ? "Clear the previous allowance before approving a different amount." :
+            ready ? "Balance and approval confirmed. You can wrap now." :
+            "Your balance covers this amount. Approve the wrapper to use " + display(amount) + " USDCMock."}</p>}
+          {clear && (!valid || missing === 0n) ?
+            <button className="btn secondary" onClick={() => prepare("approve",0n)}>Clear allowance</button> :
+            missing > 0n || !valid ?
+              <button className="btn" disabled={!valid} onClick={() => prepare("mint",missing)}>Mint test tokens</button> :
+              ready ? <button className="btn" onClick={wrap}>Wrap tokens</button> :
+                <button className="btn" onClick={() => prepare("approve")}>Approve wrap</button>}
         </fieldset>}
     </div>}
   </section>;
@@ -78,6 +95,7 @@ export function Rotation({ nominee }: { nominee?: boolean }) {
     {project.nominee ? <>
       <div className="stack-tight"><strong>Awaiting acceptance</strong><CopyAddress value={project.nominee} full/></div>
       <p>Ask this wallet to open the program workspace to accept the role.</p>
+      <div className="row"><CopyPublic project={project}/></div>
       <button className="btn secondary" disabled={disabled} onClick={() => setConfirm(zeroAddress)}>Cancel nomination</button>
     </> : <>
       <label>New triager wallet<input value={candidate} autoComplete="off" spellCheck={false} maxLength={42}

@@ -69,7 +69,7 @@ test("catalog only reads eight statuses at a time and still searches all program
   await page.route(origin+"/api/programs",r=>r.fulfill({json:projects}));
   await page.route(origin+"/api/programs/*",r=>{
     requested.add(r.request().url().split("/").pop());
-    return r.fulfill({json:{phase:"Open",pending:null}});
+    return r.fulfill({json:{phase:"Open",pending:null,keyApproved:true,keyRegistered:true}});
   });
   await page.goto(origin+"/programs");
   await page.setViewportSize({width:320,height:820});
@@ -131,9 +131,21 @@ test("guest drafts survive a refresh and unknown vault URLs do not open the sand
   const form = page.locator("#program-form");
   await form.locator("[name=title]").fill(policy.title);
   await form.locator("[name=scope]").fill(policy.scope.join("\n"));
-  await form.locator("[name=settlement]").fill("30");
+  const windowDays = form.locator("[name=settlement]");
+  const testMode = page.getByRole("checkbox",{name:/five-minute window/});
+  for (const days of ["1","365","30"]) {
+    await windowDays.fill(days);
+    await testMode.check();
+    await windowDays.waitFor({state:"detached"});
+    await testMode.uncheck();
+    assert.equal(await windowDays.inputValue(),days);
+  }
+  await testMode.check();
   await page.reload();
   await ready(page);
+  await windowDays.waitFor({state:"detached"});
+  assert.ok(await testMode.isChecked());
+  await testMode.uncheck();
   assert.equal(await form.locator("[name=title]").inputValue(),policy.title);
   assert.equal(await form.locator("[name=scope]").inputValue(),policy.scope.join("\n"));
   assert.equal(await form.locator("[name=settlement]").inputValue(),"30");
@@ -204,7 +216,14 @@ test("invalid drafts stop before signing, deployment recovery works after a fail
   await review.click();
   await page.getByText(/positive reward limit/).waitFor();
   await amount.fill(policy.cap);
+  const testMode = page.getByRole("checkbox",{name:/five-minute window/});
+  await testMode.check();
   await review.click();
+  await page.getByText("5 minutes (demo)",{exact:true}).waitFor();
+  await button(page,"Edit details").click();
+  await testMode.uncheck();
+  await review.click();
+  await page.getByText("1 day",{exact:true}).waitFor();
   await button(page,"Edit details").click();
   await review.click();
   await button(page,"Deploy program").waitFor();
@@ -230,6 +249,14 @@ test("invalid drafts stop before signing, deployment recovery works after a fail
   await button(page,"Check deployment").click();
   await page.getByText("Program created",{exact:true}).waitFor();
   assert.equal(await link(page,"Open workspace").getAttribute("href"),"/programs/"+address+"/workspace");
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", {value:{
+      writeText: async value => { window.testInvitation = value; },
+    }});
+  });
+  await button(page,"Copy workspace link").click();
+  await button(page,"Workspace link copied").waitFor();
+  assert.equal(await page.evaluate(()=>window.testInvitation),origin+"/programs/"+address+"/workspace");
   assert.equal(await link(page,"View program").getAttribute("href"),"/programs/"+address);
   assert.deepEqual(posts,[{policy,hash},{policy,hash}]);
   assert.deepEqual(calls,["eth_sendTransaction","eth_sendTransaction"]);

@@ -16,6 +16,36 @@ const fields = z.strictObject({
   files: evidence.optional(),
 });
 export type Content = z.infer<typeof fields>;
+
+// A draft has one recipient and may contain incomplete fields. Never reuse a submission envelope.
+const draftFields = z.strictObject({
+  title: z.string().max(140), scope: z.string().max(120),
+  severity: z.enum(["", "Low", "Medium", "High", "Critical"]),
+  description: z.string().max(6000), expected: z.string().max(2000), files: evidence.optional(),
+});
+export type DraftFields = z.infer<typeof draftFields>;
+const draft = z.strictObject({
+  purpose: z.literal("report-draft-v1"), storage: z.string(), expires: z.number().int(),
+  reviewer: z.string(), fields: draftFields,
+});
+
+export async function sealDraft(storage: string, reviewer: string, expires: number, input: unknown, key: PrivateKey) {
+  const text = JSON.stringify({ purpose: "report-draft-v1", storage, expires, reviewer, fields: draftFields.parse(input) });
+  return encrypt({ message: await createMessage({text}), signingKeys: key, encryptionKeys: key.toPublic(), format: "armored" });
+}
+
+export async function openDraft(storage: string, expires: number, ciphertext: string, key: PrivateKey) {
+  const result = await decrypt({ message: await readMessage({armoredMessage:ciphertext}),
+    decryptionKeys:key, verificationKeys:key.toPublic(), expectSigned:true,
+    config:{maxDecompressedMessageSize:3_000_000} });
+  await result.signatures[0].verified;
+  const parsed = draft.parse(JSON.parse(result.data));
+  if (parsed.storage !== storage || parsed.expires !== expires || expires <= Date.now()) {
+    throw new Notice("This draft has expired or belongs to another account or program.");
+  }
+  return parsed;
+}
+
 export function makeKey(passphrase: string) {
   return generateKey({ type: "curve25519", userIDs: [{ name: "CipherBounty" }],
     passphrase, format: "armored" });

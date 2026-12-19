@@ -34,7 +34,7 @@ function ReadNote({ session,report,secret,item }: Props & {item: Message}) {
         {note ? "Hide note" : "Read note"}</button>
     </div>
     <small>From {short(item.sender)} · Assignment {item.version}</small>
-    {note?.kind === "recommendation" && <p>{note.severity} severity · {note.amount} cUSDC suggested</p>}
+    {note?.kind === "recommendation" && <p>{note.severity} severity · {note.amount} cUSDCMock suggested</p>}
     {note && <p className="excerpt multiline">{note.text}</p>}
     {error && <p role="alert">{error}</p>}
   </section>;
@@ -61,7 +61,7 @@ function Compose({ session,report,secret,kind,target,send }: Props & {
     try {
       if (recommendation) {
         try { if (parseAmount(amount) > parseAmount(project.cap)) throw Error(); }
-        catch { throw new Notice("Enter a positive recommendation up to " + project.cap + " cUSDC."); }
+        catch { throw new Notice("Enter a positive recommendation up to " + project.cap + " cUSDCMock."); }
       }
       const { sealMessage } = await import("@/lib/seal");
       const ciphertext = await sealMessage(report.id,project.address,account,recipient,
@@ -78,7 +78,7 @@ function Compose({ session,report,secret,kind,target,send }: Props & {
         <label>Reviewed severity<select name="severity" defaultValue="" required>
           <option disabled value="">Select severity</option>{["Low","Medium","High","Critical"].map(v=><option key={v}>{v}</option>)}
         </select></label>
-        <label>Suggested cUSDC<input name="amount" inputMode="decimal" maxLength={21} required placeholder="0.00"/></label>
+        <label>Suggested cUSDCMock<input name="amount" inputMode="decimal" maxLength={21} required placeholder="0.00"/></label>
       </div>}
       <label>{recommendation ? "Rationale for sponsor" : "Feedback for researcher"}
         <textarea name="note" rows={3} required minLength={3} maxLength={2000}/>
@@ -130,7 +130,7 @@ export function Handoff({session,report,secret,clear}: Props & {clear:Content}) 
   </section>;
 }
 
-export function ReviewDetails(props: Props & {inbox?: boolean}) {
+export function ReviewDetails(props: Props & {inbox?: boolean; onReviewReward?: (id: string) => void}) {
   const {session,report,secret,inbox} = props;
   const {project,account} = session;
   const sponsor = account === project.owner;
@@ -178,6 +178,8 @@ export function ReviewDetails(props: Props & {inbox?: boolean}) {
       </div>}
     </section>
     {data.notes.map(item=><ReadNote key={item.kind+"-"+item.version} {...props} item={item}/>)}
+    {sponsor && props.onReviewReward &&
+      <button className="btn secondary" onClick={() => props.onReviewReward?.(report.id)}>Review reward</button>}
     {inbox && current.state !== "Submitted" && report.authorKey && !sent("feedback") &&
       <Compose {...props} kind="feedback" target={report.authorKey} send={send}/>}
     {inbox && current.state === "Accepted" && !sent("recommendation") &&

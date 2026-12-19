@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
 import { authenticate } from "./auth";
-import { snapshot } from "./chain";
+import { publicSnapshot } from "./chain";
 import { checkDemo } from "./demo";
 import { indexedActivity } from "./indexer";
 import { approveKey, keysFor, register, reports, submit, updateReport } from "./reports";
@@ -32,8 +32,8 @@ export async function GET(req: NextRequest, context: Context) {
     if (path.length === 1 && path[0] === "programs") return json(await listPrograms());
     const { project, parts } = await scope(path, true);
     const route = parts.join("/");
-    if (!parts.length) return json({ ...await snapshot(project), project });
-    if (route === "program") return json(await snapshot(project));
+    if (!parts.length) return json({ ...await publicSnapshot(project), project });
+    if (route === "program") return json(await publicSnapshot(project));
     if (route === "disclosures") return await disclosures(project);
     if (route === "activity") {
       const page = req.nextUrl.searchParams.get("page") ?? "0";

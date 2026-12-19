@@ -80,10 +80,11 @@ async function session(t, options = {}) {
         assert.ok(isAddressEqual(item.target,deployed.vault));
         const {functionName,args} = decodeFunctionData({abi:programEscrowAbi,data:item.callData});
         const demo = wallet === sponsor && [deployed.awardId, web.awardId].includes(args[0]);
-        if (!demo) assert.equal(args[0],options.records[0].awardId);
+        const record = options.records.find(row => row.awardId === args[0]);
+        if (!demo) assert.ok(record);
         assert.ok(["statusOf","recipientOf"].includes(functionName));
         const result = functionName === "statusOf" ? (demo ? 6 : options.awardStatus) :
-          (demo ? deployed.accounts.recipient : options.records[0].author);
+          (demo ? deployed.accounts.recipient : record.author);
         return {success:true,returnData:encodeFunctionResult({abi:programEscrowAbi,functionName,result})};
       });
       return reply(encodeFunctionResult({abi,functionName:"aggregate3",result:results}));
@@ -226,10 +227,10 @@ test("reward progress distinguishes eligibility, revision, the reservation cutof
   delete mock.records[0].consent;
   const {page,attempts} = await session(t,options);
   const progress = page.getByRole("list",{name:"Payment progress"});
-  assert.equal(await link(page,"Renew consent in My reports").getAttribute("href"),"/reports");
+  assert.equal(await link(page,"Renew consent in My reports").getAttribute("href"),"/reports#report-"+mock.records[0].id);
   options.awardStatus = 1;
-  await page.reload();
-  await page.getByText(/Eligibility does not guarantee payment/).waitFor();
+  await button(page,"Refresh").click();
+  await page.getByText(/Eligibility does not guarantee payment/).waitFor({timeout:5000});
   assert.equal(await link(page,"Renew consent in My reports").count(),0);
   assert.equal(await progress.locator('[data-done="true"]').count(),1);
   await layout(page);
@@ -258,6 +259,97 @@ test("reward progress distinguishes eligibility, revision, the reservation cutof
   assert.equal(await progress.locator('[data-done="true"]').count(),5);
   assert.equal(await button(page,"Claim reward").count(),0);
   assert.deepEqual(attempts,[]);
+});
+
+test("sponsor review selects only the matching reward and previews its exact recipient",async t=>{
+  const mock = await reportsFixture(false,["Accepted","Accepted"]);
+  const selected = mock.records[1];
+  selected.author = deployed.accounts.recipient;
+  const {page,attempts} = await session(t,{...mock,wallet:sponsor,localReads:[],awardStatus:1});
+  await button(page,"Reviews").click();
+  await mock.restore(page);
+  await page.locator(".reports .item").nth(1).click();
+  await button(page,"Review reward").click();
+  const selectedPanel = page.locator('section[data-selected="true"]');
+  await selectedPanel.getByText("Report "+selected.id.slice(0,8)).waitFor();
+  assert.equal(await page.getByLabel("Reward amount",{exact:true}).count(),1);
+  await page.getByLabel("Reward amount",{exact:true}).fill("2.75");
+  await button(page,"Review reservation").click();
+  const modal = page.getByRole("dialog");
+  await modal.getByText(selected.author,{exact:true}).waitFor();
+  await modal.getByText("2.75 cUSDCMock",{exact:true}).waitFor();
+  await modal.getByText(new RegExp(selected.id.slice(0,8))).waitFor();
+  await accessible(page);
+  await page.keyboard.press("Escape");
+  await button(page,"Show all rewards").click();
+  await page.getByLabel("Reward amount",{exact:true}).nth(1).waitFor();
+  assert.equal(await page.getByLabel("Reward amount",{exact:true}).first().inputValue(),"");
+  assert.deepEqual(attempts,[]);
+});
+
+test("a researcher can leave a linked reward and reload the unfiltered list",async t=>{
+  const mock = await reportsFixture(false,["Accepted","Accepted"]);
+  const target = mock.records[1];
+  const {page,attempts} = await session(t,{...mock,localReads:[],awardStatus:4,path:"/rewards#report-"+target.id});
+  await page.locator('section[data-selected="true"]').getByText("Report "+target.id.slice(0,8)).waitFor();
+  assert.equal(await button(page,"Claim reward").count(),1);
+  await button(page,"Show all rewards").click();
+  await button(page,"Claim reward").nth(1).waitFor();
+  assert.equal(new URL(page.url()).hash,"");
+  await page.reload();
+  await button(page,"Claim reward").nth(1).waitFor();
+  assert.equal(await button(page,"Show all rewards").count(),0);
+  assert.deepEqual(attempts,[]);
+});
+
+test("a sponsor deposit explains why a reserved claim must wait, refresh unlocks it",async t=>{
+  const mock = await reportsFixture(false,["Accepted"]);
+  const pending = {operation:"Deposit",id:"17",award:zeroHash};
+  const {page,attempts} = await session(t,{...mock,path:"/rewards",localReads:[],awardStatus:4,program:{pending}});
+  await page.getByText(/Waiting for a pending deposit/).waitFor();
+  await page.getByText(/Finalizing for them is optional/).waitFor();
+  assert.ok(await button(page,"Claim reward").isDisabled());
+  await screenshot(page,"claim-blocked");
+  await page.route(origin+"/api/program",route=>route.fulfill({json:{
+    phase:"Open",pending:null,timestamp:Math.floor(Date.now()/1000),refundAfter:0,
+  }}));
+  await button(page,"Refresh").click();
+  await page.getByText(/Step 1 of 2/).waitFor({timeout:5000});
+  assert.ok(await button(page,"Claim reward").isEnabled());
+  assert.deepEqual(attempts,[]);
+});
+
+test("reward renewal targets only the matching report after unlock and flags the other handoff",async t=>{
+  const mock = await reportsFixture(false,["In review","Accepted"]);
+  mock.records[0].needsHandoff = true;
+  mock.records[0].consent.deadline += 86400;
+  const selected=mock.records[1];
+  selected.consentDeadline=selected.consent.deadline;
+  const {page,attempts}=await session(t,{...mock,path:"/rewards",localReads:[],awardStatus:0});
+  await link(page,"Renew consent in My reports").click();
+  await mock.restore(page);
+  await page.getByText("Test label 1",{exact:true}).waitFor();
+  const rows = page.locator(".reports .item");
+  assert.equal(await rows.nth(0).getAttribute("aria-expanded"),"false");
+  assert.equal(await rows.nth(1).getAttribute("aria-expanded"),"true");
+  await rows.nth(1).and(page.locator(":focus")).waitFor();
+  await rows.first().getByText("Needs action · New triager").waitFor();
+  await rows.last().getByText("Needs action · Renew consent").waitFor();
+  await button(page,"Renew expired consent").waitFor();
+  await accessible(page);
+  await screenshot(page,"renewal-target");
+  assert.deepEqual(attempts,[]);
+});
+
+test("empty reports respects the wallet role and intake status",async t=>{
+  for(const [wallet,phase,action] of [[sponsor,"Open","Open workspace"],
+    [deployed.accounts.recipient,"Settled","Settled"],[deployed.accounts.recipient,"Open","Waiting for triager"]]){
+    const {page,attempts}=await session(t,{wallet,path:"/reports",program:{phase,keyRegistered:false},localReads:[]});
+    await page.locator("main").getByText(action,{exact:true}).waitFor();
+    assert.equal(await link(page,"Submit report").count(),0);
+    assert.equal(await page.locator("[name=passphrase]").count(),0);
+    assert.deepEqual(attempts,[]);
+  }
 });
 
 test("reward progress resumes each unsaved activity link without a new wallet call", async t => {
@@ -345,6 +437,18 @@ test("triager reviews synthetic duplicates and rejected reports without an award
     await layout(page);
     await accessible(page);
     await button(page,label).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByText("Test label "+index).waitFor();
+    assert.ok(await button(dialog,"Cancel").evaluate(el=>el.matches(":focus")));
+    if (index===0) await page.keyboard.press("Escape");
+    else await button(dialog,"Cancel").click();
+    assert.equal(mock.decisions.length,index);
+    await button(page,label).click();
+    if (index===1) {
+      await accessible(page);
+      await screenshot(page,"triage-reject",{fullPage:false});
+    }
+    await button(dialog,index===0?"Confirm duplicate":"Confirm rejection").click();
     await row.getByText(state,{exact:true}).waitFor();
     await row.click();
   }
@@ -359,7 +463,7 @@ test("the author can renew expired consent on the same report",async t => {
   await page.locator(".reports .item").click();
   await page.getByText(/For 30 days, the triager/).waitFor();
   await page.getByText(/Acceptance does not guarantee payment/).waitFor();
-  await page.getByText(/up to 100 cUSDC and has 2 days/).waitFor();
+  await page.getByText(/up to 100 cUSDCMock and has 2 days/).waitFor();
   await button(page,"Renew expired consent").click();
   await button(page,"Renew expired consent").waitFor({state:"detached"});
   assert.deepEqual(mock.signed,[mock.records[0].awardId]);

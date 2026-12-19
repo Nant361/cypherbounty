@@ -52,7 +52,7 @@ export type Activity = { hash: Hex; block: string; logIndex: number; action: str
 export type Program = {
   project?: Project;
   phase: typeof phases[number]; block: string; cap: string; settlement: number; refundAfter: number;
-  keyApproved?: boolean;
+  keyRegistered?: boolean; keyApproved?: boolean;
   pending: null | { id: string; operation: string; award: Hex }; timestamp: number;
 };
 export function reviewOpen(program: Program) {

@@ -1,6 +1,6 @@
 "use client";
-import { useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { encodeFunctionData } from "viem";
 import type { PrivateKey } from "openpgp";
@@ -10,23 +10,17 @@ import { signConsent } from "@/lib/consent";
 import { accepted as isAccepted, escrowAt, programApi, programPath, reviewOpen, short, type Report, type Review } from "@shared/program";
 import { downloadEvidence } from "@/lib/evidence";
 import { useProgram, useProject } from "@/lib/use-program";
+import { useReports } from "@/lib/use-reports";
 import { ProgramSwitcher } from "./program-switcher";
 import type { Content } from "@/lib/seal";
-import { Retry, Empty } from "./common";
+import { Dialog, Retry, Empty } from "./common";
+import { intake, IntakeGate } from "./intake";
 import { KeyGate } from "./report-key";
 import { PaymentProgress, RewardTerms } from "./payment-progress";
 import { Handoff, ReviewDetails } from "./review";
 import { AuthGate, type Session } from "./wallet";
 import { useActions, useAward } from "./transactions";
 
-export function useReports(session: Session, view: "inbox" | "funding" | "mine" | "rewards") {
-  return useQuery({
-    queryKey: ["reports", session.project.address, view, session.account,session.project.triagerEpoch],
-    queryFn: () => api<Report[]>(programApi(session.project, "reports?view=" + view), session.account),
-    // Reviews and Rewards share a query. Another wallet can accept a report between tab switches.
-    staleTime: 0, refetchInterval: 30_000,
-  });
-}
 function Authorization({ report }: { report: Report }) {
   const project = useProject();
   const escrow = escrowAt(project.address);
@@ -72,13 +66,57 @@ function Renewal({ report, busy, renew }: { report: Report; busy: boolean; renew
   </>;
 }
 
-function ReportRow({ report, secret, session, inbox, checkedAt }: {
-  report: Report; secret: PrivateKey; session: Session; inbox: boolean; checkedAt: number;
+const decisions = {
+  Accepted: { title: "Accept this report?", action: "Confirm acceptance",
+    detail: "You can then authorize a reward. The sponsor decides how much to reserve." },
+  Duplicate: { title: "Mark this report as a duplicate?", action: "Confirm duplicate",
+    detail: "The researcher will see Duplicate. This report will no longer qualify for a reward." },
+  Rejected: { title: "Reject this report?", action: "Confirm rejection",
+    detail: "The researcher will see Rejected. This report will no longer qualify for a reward." },
+} as const;
+
+function ConsentHint({ report }: { report: Report }) {
+  const accepted = isAccepted(report.state);
+  const award = useAward(report.awardId, report.author, accepted);
+  if (accepted && (award.error || award.data?.state !== "Awaiting authorization")) return null;
+  return <small className="action-hint">Needs action · Renew consent</small>;
+}
+
+function ReportRow({ report, secret, session, inbox, checkedAt, canRenew }: {
+  report: Report; secret: PrivateKey; session: Session; inbox: boolean; checkedAt: number; canRenew: boolean;
 }) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [pendingRead,setPendingRead] = useState(() =>
+    !inbox && typeof window !== "undefined" && window.location.hash === "#report-" + report.id ? report : undefined);
+  const focusLinkedReport = useRef(!!pendingRead);
   const [clear,setClear] = useState<Content>();
+  const [decision,setDecision] = useState<{ state: keyof typeof decisions; revision?: number }>();
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState("");
   const cache = useQueryClient();
+  const { project, account } = session;
+  useEffect(() => {
+    if (!pendingRead) return;
+    const selected = pendingRead;
+    let active = true;
+    async function read() {
+      const { openReport } = await import("@/lib/seal");
+      const detail = selected.ciphertext ? selected : await api<Report>(programApi(project,
+        "reports/" + selected.id + "?view=" + (inbox ? "inbox" : "mine")), account);
+      const content = await openReport(detail, secret, project);
+      if (active) setClear(content);
+    }
+    void read().catch(err => { if (active) setError(errorLabel(err)); })
+      .finally(() => { if (active) setPendingRead(undefined); });
+    return () => { active = false; };
+  }, [pendingRead, secret, project, account, inbox]);
+  useEffect(() => {
+    if (pendingRead || !focusLinkedReport.current) return;
+    focusLinkedReport.current = false;
+    if (window.location.hash !== "#report-" + report.id) return;
+    trigger.current?.scrollIntoView({block:"start"});
+    trigger.current?.focus({preventScroll:true});
+  }, [pendingRead, report.id]);
   async function act(fn: () => Promise<void>) {
     setBusy(true); setError("");
     try { await fn(); }
@@ -89,21 +127,26 @@ function ReportRow({ report, secret, session, inbox, checkedAt }: {
     await api(programApi(session.project, "reports/" + report.id + "/" + route), session.account, data);
     await Promise.all(["reports","case"].map(name => cache.invalidateQueries({queryKey:[name,session.project.address]})));
   }
-  function decide(state: Review) {
-    return act(() => change("decision", { state, revision: report.revision }));
+  function decide(state: Review, revision = report.revision) {
+    setDecision(undefined);
+    return act(() => change("decision", { state, revision }));
   }
   const reference = "Report " + report.id.slice(0,8);
-  const expired = report.consent && report.consent.deadline * 1000 <= checkedAt;
-  return <li>
-    <button className="item" aria-expanded={!!clear} disabled={busy} onClick={() =>
-      clear ? setClear(undefined) : act(async () => {
-        const { openReport } = await import("@/lib/seal");
-        const detail = report.ciphertext ? report : await api<Report>(programApi(session.project,
-          "reports/" + report.id + "?view=" + (inbox ? "inbox" : "mine")), session.account);
-        setClear(await openReport(detail, secret, session.project));
-      })}>
-      <LockKeyhole size={19}/><span className="grow"><strong>{busy ? "Working…" : reference}</strong>
-        <small>{new Date(report.created).toLocaleDateString("en-GB")} · {short(report.author)}</small></span>
+  const expired = !inbox && !["Rejected","Duplicate"].includes(report.state) &&
+    report.consent && report.consent.deadline * 1000 <= checkedAt;
+  const confirmation = decision && decisions[decision.state];
+  return <li id={"report-" + report.id}>
+    <button className="item" ref={trigger} aria-expanded={!!clear} disabled={busy || !!pendingRead} onClick={() => {
+      setError("");
+      if (clear) setClear(undefined);
+      else setPendingRead(report);
+    }}>
+      <LockKeyhole size={19}/><span className="grow"><strong>{reference}</strong>
+        <small>{new Date(report.created).toLocaleDateString("en-GB")} · {short(report.author)}</small>
+        {!inbox && report.needsHandoff && <small className="action-hint">Needs action · New triager</small>}
+        {expired && canRenew && <ConsentHint report={report}/>}
+        {(busy || pendingRead) && <small role="status">{busy ? "Saving…" : "Decrypting…"}</small>}
+      </span>
       <span className={"status" + (isAccepted(report.state) ? " positive" : "")}>{report.state}</span>
       {clear ? <ChevronUp size={17}/> : <ChevronDown size={17}/>}
     </button>
@@ -121,16 +164,26 @@ function ReportRow({ report, secret, session, inbox, checkedAt }: {
       {inbox && report.state === "In review" && <>
         <p>Accepting a report allows you to authorize the researcher’s wallet. Only the sponsor can reserve funds.</p>
         <div className="row">
-          <button className="btn" disabled={busy} onClick={() => decide("Accepted")}>Accept report</button>
-          <button className="btn secondary" disabled={busy} onClick={() => decide("Duplicate")}>Mark duplicate</button>
-          <button className="btn secondary" disabled={busy} onClick={() => decide("Rejected")}>Reject</button>
-        </div></>}
+          <button className="btn" disabled={busy} onClick={() => setDecision({state:"Accepted",revision:report.revision})}>Accept report</button>
+          <button className="btn secondary" disabled={busy} onClick={() => setDecision({state:"Duplicate",revision:report.revision})}>Mark duplicate</button>
+          <button className="btn secondary" disabled={busy} onClick={() => setDecision({state:"Rejected",revision:report.revision})}>Reject</button>
+        </div>
+        {decision && confirmation && <Dialog title={confirmation.title} close={() => setDecision(undefined)}>
+          <div className="stack-tight"><small>{project.title} · {reference}</small><strong>{clear.title}</strong></div>
+          <p>{confirmation.detail} This decision is final.</p>
+          <div className="row">
+            <button className="btn secondary" data-initial-focus onClick={() => setDecision(undefined)}>Cancel</button>
+            <button className={decision.state === "Accepted" ? "btn" : "btn danger"} disabled={busy}
+              onClick={() => decide(decision.state, decision.revision)}>{confirmation.action}</button>
+          </div>
+        </Dialog>}
+      </>}
       {inbox && isAccepted(report.state) && <Authorization report={report}/>}
-      {!inbox && isAccepted(report.state) &&
-        <Link className="btn secondary" href={programPath(session.project, "rewards")}>Check rewards</Link>}
-      {!inbox && expired && !["Rejected","Duplicate"].includes(report.state) &&
+      {expired &&
         <Renewal report={report} busy={busy} renew={() => act(async () =>
           change("consent", await signConsent(session, report.awardId)))}/>}
+      {!inbox && isAccepted(report.state) &&
+        <Link className="btn secondary" href={programPath(project, "rewards") + "#report-" + report.id}>Check rewards</Link>}
       <ReviewDetails session={session} report={report} secret={secret} inbox={inbox}/>
     </div>}
     {error && <p className="feedback" role="alert">{error}</p>}
@@ -139,18 +192,36 @@ function ReportRow({ report, secret, session, inbox, checkedAt }: {
 
 export function ReportList({ session, inbox = false }: { session: Session; inbox?: boolean }) {
   const reports = useReports(session, inbox ? "inbox" : "mine");
+  const program = useProgram();
+  const cache = useQueryClient();
+  const [checking,setChecking] = useState(false);
+  const { project } = session;
+  async function refresh() {
+    setChecking(true);
+    try {
+      await Promise.all([reports.refetch(), program.refetch(), cache.invalidateQueries({
+        queryKey: ["keys", project.address, session.account, project.triagerEpoch],
+      })]);
+    } finally { setChecking(false); }
+  }
   if (reports.error) return <Retry retry={reports.refetch} text={errorLabel(reports.error)}/>;
   if (!reports.data) return <p role="status">Loading encrypted reports…</p>;
-  if (!inbox && !reports.data.length) return <Empty title="No reports yet"
-    action={<Link className="btn" href={programPath(session.project, "submit")}>Submit report</Link>}>Reports submitted by this wallet will appear here.</Empty>;
+  const blocked = program.data && intake(program.data, project);
+  if (!inbox && !reports.data.length) return <IntakeGate><Empty title="No reports yet"
+    action={<Link className="btn" href={programPath(project, "submit")}>Submit report</Link>}>
+    This wallet has no reports in {project.title}. You can switch programs above.
+  </Empty></IntakeGate>;
   return <KeyGate session={session}>{secret => <>
     <div className="between"><h2>{inbox ? "Triage inbox" : "Encrypted reports"}</h2>
-      <button className="link" onClick={() => reports.refetch()} disabled={reports.isFetching}><RefreshCw size={15}/>Refresh</button>
+      <button className="link" onClick={refresh} disabled={checking || reports.isFetching}><RefreshCw size={15}/>Refresh</button>
     </div>
     {reports.data.length ? <ul className="items reports">{reports.data.map(report =>
       <ReportRow key={report.id} secret={secret} session={session} report={report}
-        inbox={inbox} checkedAt={reports.dataUpdatedAt} />)}</ul> :
-      <Empty title="Inbox ready">New reports encrypted for {short(session.project.triager)} will appear here.</Empty>}
+        inbox={inbox} checkedAt={reports.dataUpdatedAt} canRenew={!!program.data && !program.error && reviewOpen(program.data)} />)}</ul> :
+      <Empty title={blocked?.label ?? "No reports yet"}>
+        {blocked?.message ?? "New reports for " + project.title + " will appear here."}
+        {(project.triagerEpoch ?? 1) > 1 && " Earlier reports appear only after their authors share them with you."}
+      </Empty>}
   </>}</KeyGate>;
 }
 export function ReportsPage() {
@@ -161,7 +232,7 @@ export function ReportsPage() {
   </div>;
 }
 
-export function SponsorReviews({session}: {session: Session}) {
+export function SponsorReviews({session, onReviewReward}: {session: Session; onReviewReward: (id: string) => void}) {
   const reports = useReports(session,"funding");
   const [active,setActive] = useState<string>();
   return <>
@@ -181,7 +252,9 @@ export function SponsorReviews({session}: {session: Session}) {
               <span className="status positive">{report.state}</span>
               {active === report.id ? <ChevronUp size={17}/> : <ChevronDown size={17}/>}
             </button>
-            {active === report.id && <div className="details stack"><ReviewDetails session={session} report={report} secret={secret}/></div>}
+            {active === report.id && <div className="details stack">
+              <ReviewDetails session={session} report={report} secret={secret} onReviewReward={onReviewReward}/>
+            </div>}
           </li>)}</ul>}
     </KeyGate>
   </>;

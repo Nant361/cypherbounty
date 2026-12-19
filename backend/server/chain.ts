@@ -38,6 +38,15 @@ export async function snapshot(project = sandbox, rpc = chain): Promise<Program>
   };
 }
 
+// Only expose readiness. The signed key material stays on authenticated routes.
+export async function publicSnapshot(project: Project): Promise<Program> {
+  const state = await snapshot(project);
+  if (state.phase !== "Open") return state;
+  const result = await db.query(
+    "SELECT 1 FROM report_keys WHERE vault=$1 AND wallet=$2", [project.address, project.triager]);
+  return { ...state, keyRegistered: !!result.rowCount };
+}
+
 const demo = manifest.transactions;
 const browser = web.transactions;
 const demoHashes = [

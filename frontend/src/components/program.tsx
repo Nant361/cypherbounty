@@ -12,11 +12,14 @@ import { api } from "@/lib/api";
 import { useIdentity } from "./wallet";
 import { Back, CopyAddress, Empty, Retry, USDC } from "./common";
 import { ExampleCatalog } from "./example-catalog";
+import { intake, managesProgram } from "./intake";
 import catalog from "./catalog.module.css";
 
-function Phase({ program }: { program?: Program }) {
-  return program ? <span className={"status" + (program.phase === "Open" ? " positive" : "")}>
-    <i />{program.phase}</span> : <span className="status">Checking…</span>;
+function Phase({ program, project }: { program?: Program; project: Project }) {
+  if (!program) return <span className="status">Checking…</span>;
+  const blocked = intake(program, project);
+  return <span className={"status" + (blocked ? "" : " positive")}>
+    <i />{blocked?.label ?? "Open"}</span>;
 }
 
 function Facts({ program }: { program?: Program }) {
@@ -28,22 +31,26 @@ function Facts({ program }: { program?: Program }) {
   </dl>;
 }
 
-function Summary({ program, unavailable }: { program?: Program; unavailable: boolean }) {
+function Summary({ program, unavailable, checking, refresh }: {
+  program?: Program; unavailable: boolean; checking: boolean; refresh: () => void;
+}) {
   const project = useProject();
   const { account } = useIdentity();
-  const manages = account === project.owner || account === project.triager || (!!account && account === project.nominee);
+  const manages = managesProgram(project, account);
+  const blocked = program && intake(program, project);
   return <aside className="summary">
-    <h2>Maximum reward</h2>
+    <h2>Maximum reward · Testnet</h2>
     <div className={"price" + (project.cap.length > 5 ? " long-price" : "")}>
-      <USDC /><strong>{program?.cap ?? project.cap}</strong><span>cUSDC</span></div>
+      <USDC /><strong>{program?.cap ?? project.cap}</strong><span>cUSDCMock</span></div>
     {manages ? <Link className="btn wide" href={programPath(project, "workspace")}>Open workspace</Link> :
-      program?.phase === "Draft" ? <button className="btn wide" disabled>Awaiting funding</button> :
-      program?.phase === "Open" && program.keyApproved === false ?
-      <button className="btn wide" disabled>Awaiting key approval</button> :
+      blocked && (program?.phase === "Open" || program?.phase === "Draft") ?
+        <button className="btn secondary wide" disabled={checking} onClick={refresh}>
+          <RefreshCw size={16} aria-hidden/>{checking ? "Checking…" : "Check again"}
+        </button> :
       program?.phase === "Open" ? <Link className="btn wide" href={programPath(project,"submit")}>Submit report</Link> :
       <button className="btn wide" disabled>{program ? "Intake closed" : unavailable ? "Intake unavailable" : "Checking program…"}</button>}
     <p className="secure"><LockKeyhole size={15} />{manages ? account === project.owner ? "Sponsor access" :
-      account === project.nominee ? "Triager invitation" : "Triager access" : "Encrypted before upload"}</p>
+      account === project.nominee ? "Triager invitation" : "Triager access" : blocked?.message ?? "Encrypted before upload"}</p>
     <Facts program={program}/>
   </aside>;
 }
@@ -185,7 +192,7 @@ function Info({ confirmed }: { confirmed: boolean }) {
 
 export function ProgramDetail({ initial }: { initial?: Program }) {
   const project = useProject();
-  const { data, error, refetch } = useProgram(initial);
+  const { data, error, refetch, isFetching } = useProgram(initial);
   return <>
     <Back href="/programs">All programs</Back>
     <section className={"banner" + (project.address === sandbox.address ? "" : " registered")} aria-labelledby="program">
@@ -195,7 +202,7 @@ export function ProgramDetail({ initial }: { initial?: Program }) {
       </div>
       <div className="intro">
         <div className="title-row"><h1 id="program">{project.title}</h1>
-          {error ? <span className="status">Status unavailable</span> : <Phase program={data}/>}</div>
+          {error ? <span className="status">Status unavailable</span> : <Phase program={data} project={project}/>}</div>
         <p>{project.address === sandbox.address ? project.description :
           "Your browser encrypts each report for you and the assigned triager."}</p>
         <div className="meta"><CopyAddress value={project.address} />
@@ -203,7 +210,9 @@ export function ProgramDetail({ initial }: { initial?: Program }) {
       </div>
     </section>
     {error && <Retry retry={refetch} text="Could not verify the current status. You can still review the terms and activity."/>}
-    <div className="columns"><Info confirmed={!!data && !error}/><Summary unavailable={!!error} program={error ? undefined : data}/></div>
+    <div className="columns"><Info confirmed={!!data && !error}/>
+      <Summary unavailable={!!error} program={error ? undefined : data} checking={isFetching} refresh={refetch}/>
+    </div>
     <div className="mobile-facts"><Facts program={data}/></div>
   </>;
 }
@@ -219,8 +228,8 @@ function ProgramItem({ project }: { project: Project }) {
       <span className="grow"><strong>{project.title}</strong>
         <small><code>{short(project.address)}</code> · V{project.version ?? 1}{role && " · " + role}</small></span>
       <span className={catalog.terms}>
-        <span className={catalog.reward}><span className={catalog.prefix}>Up to </span>{project.cap} cUSDC</span>
-        {error ? <span className="muted">Unavailable</span> : <Phase program={data}/>}
+        <span className={catalog.reward}><span className={catalog.prefix}>Up to </span>{project.cap} cUSDCMock</span>
+        {error ? <span className="muted">Unavailable</span> : <Phase program={data} project={current}/>}
       </span>
       <ArrowRight size={18} aria-hidden/>
     </Link>
@@ -234,7 +243,9 @@ export function Catalog() {
   const { account } = useIdentity();
   const { data, error, refetch, isFetching } = useCatalog();
   const [query, setQuery] = useState("");
-  const [mine, setMine] = useState(false);
+  const [mineFor, setMineFor] = useState<typeof account>();
+  const mine = !!account && mineFor === account;
+  if (mineFor && !mine) setMineFor(undefined);
   const [version, setVersion] = useState("");
   const [sort, setSort] = useState("registry");
   const [page, setPage] = useState(0);
@@ -258,7 +269,7 @@ export function Catalog() {
   }
   function clear() {
     setPage(0);
-    setMine(false);
+    setMineFor(undefined);
     setQuery("");
     setVersion("");
     setSort("registry");
@@ -283,7 +294,7 @@ export function Catalog() {
         <p role="status">{data ? results.length + (results.length === 1 ? " program" : " programs") : "Loading programs…"}</p>
         {(query || version || mine || sort !== "registry") && <button className="link" onClick={clear}>Clear filters</button>}
       </div>
-      {account && <button className="btn secondary" aria-pressed={mine} onClick={() => { setPage(0); setMine(!mine); }}>
+      {account && <button className="btn secondary" aria-pressed={mine} onClick={() => { setPage(0); setMineFor(mine ? undefined : account); }}>
         {mine ? "Show all programs" : "My programs"}</button>}
     </div>
     {data && (results.length ? <>
