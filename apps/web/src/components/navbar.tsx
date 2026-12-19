@@ -1,0 +1,145 @@
+"use client";
+import Image from "next/image";
+import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
+import { ArrowRight, FileText, LayoutDashboard, LockKeyhole, Minus, Play, Plus, Receipt, Wallet, X } from "lucide-react";
+import { useCatalog } from "@/lib/use-program";
+import { Bnb, Modal } from "./common";
+import { WalletButton } from "./wallet";
+import styles from "./navbar.module.css";
+
+function sections(pathname: string) {
+  const program = pathname.match(/^\/programs\/0x[a-fA-F0-9]{40}(?=\/|$)/)?.[0] ?? "";
+  return [
+    { name: "Projects", links: [
+      { href: program + "/workspace", label: "Workspace", icon: LayoutDashboard },
+      { href: "/programs/new", label: "Create program", icon: Plus },
+    ] },
+    { name: "Researchers", links: [
+      { href: program + "/reports", label: "My reports", icon: FileText },
+      { href: program + "/rewards", label: "Rewards", icon: Wallet },
+    ] },
+    { name: "Resources", links: [
+      { href: "/demo", label: "Guided demo", icon: Play },
+      { href: "/demo/playground", label: "Privacy playground", icon: LockKeyhole },
+      { href: "/demo#receipts", label: "Testnet receipts", icon: Receipt },
+    ] },
+  ];
+}
+
+function CreateLink({ children }: { children: React.ReactNode }) {
+  // Respect a read-only catalog without starting a registry request on the demo pages.
+  const catalog = useCatalog(false);
+  return catalog.error ? null : children;
+}
+
+type Disclosure = { name: string; hover: boolean };
+
+export function Navbar({ pathname }: { pathname: string }) {
+  const [mobile, setMobile] = useState(false);
+  const [open, setOpen] = useState<Disclosure>();
+  const desktop = useRef<HTMLElement>(null);
+  const menu = useRef<HTMLButtonElement>(null);
+  function close() {
+    setOpen(undefined);
+    setMobile(false);
+  }
+  function dismissMobile() {
+    close();
+    requestAnimationFrame(() => menu.current?.focus({ preventScroll: true }));
+  }
+
+  useEffect(() => {
+    const small = window.matchMedia("(max-width: 960px)");
+    small.addEventListener("change", close);
+    return () => small.removeEventListener("change", close);
+  }, []);
+
+  useEffect(() => {
+    if (!open || mobile) return;
+    const nav = desktop.current!;
+    function dismiss(event: PointerEvent) {
+      if (!nav.contains(event.target as Node)) setOpen(undefined);
+    }
+    function escape(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      if (nav.contains(document.activeElement)) nav.querySelector<HTMLButtonElement>("[aria-expanded=true]")?.focus();
+      setOpen(undefined);
+    }
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [open, mobile]);
+
+  function groups() {
+    return sections(pathname).map(({ name, links }) => {
+      const expanded = open?.name === name;
+      const id = "nav-" + name;
+      const active = links.some(link => link.href === pathname);
+      return <div key={name} className={styles.group}
+        onPointerEnter={event => {
+          if (mobile || event.pointerType !== "mouse" || expanded || desktop.current?.querySelector("a:focus-visible")) return;
+          setOpen({ name, hover: true });
+        }}
+        onPointerLeave={() => {
+          if (expanded && open.hover && !desktop.current?.querySelector("a:focus-visible")) setOpen(undefined);
+        }}
+        onBlur={event => {
+          if (!mobile && expanded && !event.currentTarget.contains(event.relatedTarget)) setOpen(undefined);
+        }}>
+        <button className={styles.trigger} aria-expanded={expanded} aria-controls={id} data-current={active}
+          onClick={() => setOpen(expanded && !open.hover ? undefined : { name, hover: false })}>
+          {name}
+          {mobile && (expanded ? <Minus size={18} aria-hidden/> : <Plus size={18} aria-hidden/>)}
+        </button>
+        <div id={id} className={styles.panel} hidden={!expanded}>
+          {expanded && <div className={styles.links}>
+            {links.map(({ href, label, icon: Icon }) => {
+              const item = <Link key={href} href={href} prefetch={false}
+                aria-current={pathname === href ? "page" : undefined} onClick={close}>
+                <Icon size={17} aria-hidden/>{label}
+              </Link>;
+              return href === "/programs/new" ? <CreateLink key={href}>{item}</CreateLink> : item;
+            })}
+          </div>}
+        </div>
+      </div>;
+    });
+  }
+
+  const network = <span className={styles.network}><Bnb/>BSC Testnet</span>;
+  const explore = <Link className="btn secondary" href="/programs" prefetch={false}
+    aria-current={pathname === "/programs" ? "page" : undefined} onClick={close}>
+    Explore bounties{mobile && <ArrowRight size={16} aria-hidden/>}
+  </Link>;
+
+  const bar = <div className={"container " + styles.frame}>
+    <Link href="/" aria-label="CipherBounty" className={styles.brand} onClick={close}>
+      <Image src="/cipher.png" alt="" priority width={44} height={44}/><span>CipherBounty</span>
+    </Link>
+    {!mobile && <nav ref={desktop} aria-label="Main" className={styles.desktop}>{groups()}</nav>}
+    <div className={styles.actions}>
+      {!mobile && explore}
+      <WalletButton onOpen={close}/>
+      {mobile ? <button className={"btn secondary " + styles.menu} aria-label="Close dialog" onClick={dismissMobile}>
+        <X size={18} aria-hidden/>
+      </button> : <button ref={menu} className={"btn secondary " + styles.menu} aria-label="Open navigation menu"
+        aria-haspopup="dialog" onClick={() => setMobile(true)}>Menu</button>}
+    </div>
+  </div>;
+
+  return <header className={styles.header}>
+    <div className={styles.utility}><div className={"container " + styles.frame}>{network}</div></div>
+    {mobile ? <Modal title="Navigation" close={dismissMobile}>
+      {bar}
+      <nav aria-label="Mobile" className={"container " + styles.mobile}>
+        {groups()}
+        {explore}
+      </nav>
+      {network}
+    </Modal> : bar}
+  </header>;
+}

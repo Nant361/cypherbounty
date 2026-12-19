@@ -1,17 +1,18 @@
 "use client";
-import { useEffect, useState, useContext, useSyncExternalStore, createContext, type ReactNode } from "react";
+import { useEffect, useRef, useState, useContext, useSyncExternalStore, createContext, type ReactNode } from "react";
 import { useConnect, useConnectors, useDisconnect, useSwitchChain, type Connector } from "wagmi";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, ArrowUpRight, Wallet, type LucideIcon, ShieldCheck } from "lucide-react";
 import type { Address, WalletClient } from "viem";
 import { toast } from "sonner";
-import { api, errorLabel } from "@/lib/api";
+import { api, errorLabel, Notice } from "@/lib/api";
+import { checkChallenge, progress, signInError, type SignInStep } from "@/lib/sign-in";
 import { assertWallet, useWallet } from "@/lib/use-wallet";
 import { short, type Project } from "@/lib/program";
 import { useProject } from "@/lib/use-program";
 import { CopyAddress, Dialog, Empty } from "./common";
 
-type Identity = ReturnType<typeof useWallet> & { connect: () => void; signedIn: boolean; authenticating: boolean;
+type Identity = ReturnType<typeof useWallet> & { connect: () => void; signedIn: boolean; signInStep?: SignInStep;
   signIn: () => void; sessionError?: string; checking: boolean };
 const WalletContext = createContext<Identity | null>(null);
 export function useIdentity() {
@@ -41,7 +42,8 @@ export function WalletScope({ children }: { children: ReactNode }) {
   const options = connectors.length > 1 ? connectors.filter(c => c.id !== "injected") : connectors;
   const connect = useConnect(), disconnect = useDisconnect(), switcher = useSwitchChain();
   const [open, setOpen] = useState(false);
-  const [signing,setSigning] = useState(false);
+  const opener = useRef<HTMLButtonElement | null>(null);
+  const [signInStep, setSignInStep] = useState<SignInStep>();
   const [error,setError] = useState<string>();
   const cache = useQueryClient();
   const sessionKey = ["session", account] as const;
@@ -57,19 +59,31 @@ export function WalletScope({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("cb-expired", expire);
   }, [account, cache]);
   async function signIn() {
-    if (!wallet || !account || signing) return;
-    setSigning(true);
+    if (!wallet || !account || signInStep) return;
+    let step: SignInStep = "challenge";
+    setSignInStep(step);
     setError(undefined);
     try {
       const { message } = await api<{ message: string }>("auth/nonce", account, { address: account });
+      checkChallenge(message, account, window.location);
+      step = "signature";
+      setSignInStep(step);
       const signer = await assertWallet(wallet);
       const signature = await wallet.signMessage({ message, account: signer });
       await assertWallet(wallet);
+      step = "verification";
+      setSignInStep(step);
       const verified = await api<{ wallet: Address }>("auth/verify", account, { signature });
-      cache.setQueryData(sessionKey, verified.wallet === account);
+      if (verified.wallet !== account) throw new Notice("The signed account changed. Reconnect your wallet and try again.");
+      // Confirm the HttpOnly cookie survived the wallet round trip before opening private views.
+      step = "session";
+      setSignInStep(step);
+      const current = await session.refetch();
+      if (current.isError) throw current.error;
+      if (!current.data) throw new Notice("The session was not saved. Allow cookies for this site, then sign in again.");
       setOpen(false);
-    } catch (err) { setError(errorLabel(err)); }
-    finally { setSigning(false); }
+    } catch (err) { setError(signInError(err, step)); }
+    finally { setSignInStep(undefined); }
   }
   async function leave() {
     try { await api("auth/logout", account, {}); }
@@ -78,12 +92,27 @@ export function WalletScope({ children }: { children: ReactNode }) {
     disconnect.mutate();
     setOpen(false);
   }
-  return <WalletContext.Provider value={{...identity, connect: () => {setError(undefined); setOpen(true);},
-    signedIn: session.data === true && !session.isError, signIn, authenticating: signing, checking: !!wallet && session.isPending,
-    sessionError: error || (session.isError ? errorLabel(session.error) : undefined)}}>
+  function showWallet() {
+    opener.current = document.activeElement instanceof HTMLButtonElement ? document.activeElement : null;
+    setError(undefined);
+    setOpen(true);
+  }
+  function dismissWallet() {
+    setOpen(false);
+    requestAnimationFrame(() => {
+      // The mobile menu unmounts its wallet button when the wallet dialog opens.
+      const trigger = opener.current?.isConnected ? opener.current : document.querySelector<HTMLButtonElement>(".wallet-btn");
+      trigger?.focus({ preventScroll: true });
+    });
+  }
+  const signedIn = session.data === true && !session.isError;
+  const sessionError = error || (!signInStep && session.isError ? signInError(session.error, "session") : undefined);
+  return <WalletContext.Provider value={{...identity, connect: showWallet,
+    signedIn, signIn, signInStep, checking: !!wallet && session.isPending,
+    sessionError: open ? undefined : sessionError}}>
     {children}
     {open && <Dialog title={wrongChain ? "Switch network" : account ? "Your wallet" : "Connect wallet"}
-      close={() => setOpen(false)}>
+      close={dismissWallet}>
       {!account ? <>
         <p>Choose a wallet for BSC Testnet. Connecting lets the app see your public address.</p>
         {options.map(c => <ConnectorOption key={c.uid} connector={c} pending={connect.isPending}
@@ -97,28 +126,28 @@ export function WalletScope({ children }: { children: ReactNode }) {
           <button className="btn" disabled={switcher.isPending} onClick={() => switcher.mutate({ chainId: 97 }, {
             onError: err => setError(errorLabel(err)), onSuccess: () => setOpen(false),
           })}>Switch to BSC Testnet</button>
-        </> : session.data ? <p>Signed in on BSC Testnet.</p> :
-          <button className="btn" onClick={signIn} disabled={signing || !wallet}>{signing ? "Confirm in wallet…" : "Sign in"}</button>}
+        </> : signedIn ? <p>Signed in on BSC Testnet.</p> :
+          <button className="btn" onClick={signIn} disabled={!!signInStep || !wallet}>{signInStep ? progress[signInStep] : "Sign in"}</button>}
         <button className="btn secondary" onClick={leave}>Disconnect</button>
       </>}
-      {error && <p role="alert">{error}</p>}
+      {sessionError && <p role="alert">{sessionError}</p>}
     </Dialog>}
   </WalletContext.Provider>;
 }
 
 const subscribeHydration = () => () => {};
-export function WalletButton() {
+export function WalletButton({ onOpen }: { onOpen?: () => void }) {
   const { account, wrongChain, connect } = useIdentity();
   const ready = useSyncExternalStore(subscribeHydration, () => true, () => false);
   const label = wrongChain ? "Switch network" : account ? short(account) : "Connect wallet";
   const Icon: LucideIcon = wrongChain ? AlertCircle : Wallet;
-  return <button className="btn wallet-btn" aria-label={label} disabled={!ready} onClick={connect}>
+  return <button className="btn wallet-btn" aria-label={label} disabled={!ready} onClick={() => { onOpen?.(); connect(); }}>
     <Icon size={18} /><span>{label}</span></button>;
 }
 
 export function AuthGate({ children, creating = false }: { children: (session: Session) => ReactNode; creating?: boolean }) {
   const project = useProject();
-  const { account, wallet, wrongChain, checking, connect, signedIn, signIn, sessionError, authenticating, isReconnecting } = useIdentity();
+  const { account, wallet, wrongChain, checking, connect, signedIn, signIn, sessionError, signInStep, isReconnecting } = useIdentity();
   if (isReconnecting || checking) return <p role="status">Checking your wallet…</p>;
   if (!account || wrongChain) return <Empty title={wrongChain ? "Switch to BSC Testnet" : "Connect your wallet"}
     action={<button className="btn" onClick={connect}><Wallet size={17}/>{wrongChain ? "Switch network" : "Connect wallet"}</button>}>
@@ -127,8 +156,8 @@ export function AuthGate({ children, creating = false }: { children: (session: S
       "Use the wallet linked to your reports and rewards. You’ll sign a message to access private data."}
   </Empty>;
   if (!signedIn || !wallet) return <Empty title="Sign in with your wallet"
-    action={<><button className="btn" onClick={signIn} disabled={!wallet || authenticating}><ShieldCheck size={17}/>
-      {authenticating ? "Confirm in wallet…" : "Sign in"}</button>
+    action={<><button className="btn" onClick={signIn} disabled={!wallet || !!signInStep}><ShieldCheck size={17}/>
+      {signInStep ? progress[signInStep] : "Sign in"}</button>
       {sessionError && <p role="alert">{sessionError}</p>}</>}>
     Confirm ownership of {short(account)}. This signature costs no gas.
   </Empty>;

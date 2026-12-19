@@ -1,0 +1,48 @@
+{
+  "cases": [
+    {
+      "amount": "10",
+      "status": 4,
+      "remaining": "50"
+    },
+    {
+      "amount": "60",
+      "status": 4,
+      "remaining": "0"
+    },
+    {
+      "amount": "70",
+      "status": 3,
+      "remaining": "60"
+    },
+    {
+      "amount": "120",
+      "status": 3,
+      "remaining": "60"
+    }
+  ],
+  "permissions": {
+    "budget": [
+      "owner"
+    ],
+    "reward": [
+      "owner",
+      "researcher"
+    ],
+    "paid": [
+      "owner",
+      "researcher"
+    ],
+    "earnings": [
+      "researcher"
+    ],
+    "report": [
+      "triager",
+      "researcher"
+    ],
+    "recommendation": [
+      "owner",
+      "triager"
+    ]
+  }
+}

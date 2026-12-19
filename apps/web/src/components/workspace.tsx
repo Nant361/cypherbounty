@@ -121,11 +121,22 @@ function Settings() {
 
 function Sponsor() {
   const { session } = useActions();
-  const [tab, setTab] = useState("Funding");
+  const tabs = ["Funding","Reviews","Rewards","Settings"];
+  const storageKey = "cb-sponsor-tab:" + session.project.address + ":" + session.account;
+  const [tab, setTab] = useState(() => {
+    try {
+      const current = sessionStorage.getItem(storageKey);
+      if (current && tabs.includes(current)) return current;
+    } catch { /* Workspace navigation also works without storage. */ }
+    return "Funding";
+  });
   return <>
     <nav className="tabs" aria-label="Sponsor tools">
-      {["Funding","Reviews","Rewards","Settings"].map(name => <button key={name} aria-pressed={name === tab}
-        onClick={() => setTab(name)}>{name}</button>)}
+      {tabs.map(name => <button key={name} aria-pressed={name === tab}
+        onClick={() => {
+          setTab(name);
+          try { sessionStorage.setItem(storageKey, name); } catch {}
+        }}>{name}</button>)}
     </nav>
     {session.project.address !== sandbox.address && ["Funding","Settings"].includes(tab) && <TriagerApproval session={session}/>}
     {tab === "Funding" ? <Funding/> : tab === "Reviews" ? <SponsorReviews session={session}/> :

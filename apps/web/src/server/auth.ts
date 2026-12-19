@@ -6,7 +6,9 @@ import { db } from "./db";
 import { bytes, cookie, digest, json, Problem, rateLimit, signature, walletAddress } from "./request";
 
 export async function authenticate(req: NextRequest, origin: string, route: string, body: unknown) {
-  const domain = new URL(origin).host;
+  // SIWE assumes HTTPS if the scheme is omitted, including on an HTTP loopback site.
+  const { host: domain, protocol } = new URL(origin);
+  const scheme = protocol.slice(0, -1);
   const previous = req.cookies.get("cb-session")?.value;
   if (route === "auth/logout") {
     const wallet = walletAddress.parse(req.headers.get("x-cb-account"));
@@ -21,7 +23,7 @@ export async function authenticate(req: NextRequest, origin: string, route: stri
     const secret = bytes(), nonce = bytes().slice(0,32);
     const expirationTime = new Date(Date.now() + 300_000);
     const message = createSiweMessage({
-      address, chainId: 97, domain, version: "1", uri: origin, nonce, expirationTime,
+      address, chainId: 97, scheme, domain, version: "1", uri: origin, nonce, expirationTime,
       statement: "Sign in to CipherBounty to manage your private test reports. No transaction or token approval.",
     });
     await db.query("DELETE FROM challenges WHERE expires_at <= now()");
@@ -41,7 +43,7 @@ export async function authenticate(req: NextRequest, origin: string, route: stri
     [digest(token), origin])).rows[0];
   if (!challenge || !await verifySiweMessage(chain, {
     message: challenge.message, signature: proof.signature, address: challenge.wallet,
-    domain, nonce: challenge.nonce, chainId: 97,
+    scheme, domain, nonce: challenge.nonce, chainId: 97,
   })) throw new Problem(401, "Signature invalid or expired. Request a new sign-in.");
   if (previous) await db.query("DELETE FROM sessions WHERE digest=$1", [digest(previous)]);
   const secret = bytes();

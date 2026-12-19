@@ -2,10 +2,18 @@
 
 ## Lihat hasil tanpa wallet
 
-1. Ikuti [setup lokal](../README.id.md#coba-dari-komputer-sendiri). [Beranda](http://127.0.0.1:3097/) dan [guided demo](http://127.0.0.1:3097/demo) bisa digunakan tanpa PostgreSQL. Untuk katalog dan workspace, jalankan `npm run web:db`. PostgreSQL memakai Unix socket privat di `~/.local/share/cipherbounty/web-db` pada port 5497. Skrip menerapkan [migrasi](../db/migrations) berurutan dan dapat dijalankan ulang.
-2. Buka [Programs](http://127.0.0.1:3097/programs) di Chrome. Cari program berdasarkan nama, alamat atau scope. Katalog memeriksa status hingga delapan escrow per halaman. **My programs** memfilter program berdasarkan peran wallet.
+1. Ikuti [setup lokal](../README.id.md#coba-dari-komputer-sendiri). [Beranda](http://127.0.0.1:3097/), [guided demo](http://127.0.0.1:3097/demo), [playground](http://127.0.0.1:3097/demo/playground) dan katalog contoh bisa digunakan tanpa PostgreSQL. Untuk registry aktif dan workspace, jalankan `npm run web:db`. PostgreSQL memakai Unix socket privat di `~/.local/share/cipherbounty/web-db` pada port 5497. Skrip menerapkan [migrasi](../db/migrations) berurutan dan dapat dijalankan ulang.
+2. Pilih [Explore bounties](http://127.0.0.1:3097/programs) di kanan atas atau di dalam **Menu** pada ponsel. Cari program berdasarkan nama, alamat atau scope. Saat registry aktif, pilih **Version** untuk menyaring V1 atau V2 dan **Sort by → Highest reward** untuk membandingkan batas maksimum per reward. Saldo dan nominal pembayaran tetap privat. Katalog memeriksa status hingga delapan escrow per halaman. **My programs** memfilter program berdasarkan peran wallet.
 3. Buka **CipherBounty Relay** setelah `npm run web:seed:release`. **Overview** menunjukkan sponsor dan perubahan triager. **Rules** memuat komitmen kebijakan. **Onchain activity** menghubungkan hasil operasi dengan BscScan. Periksa dua deposit, pergantian triager, klaim berstatus **Paid** dan refund.
 4. Seed hanya memulihkan metadata publik. Laporan dan persetujuan offchain milik instalasi lain tetap berada di instalasi tersebut. Untuk melihat alur review secara otomatis tanpa membeli token, jalankan `npm run test:web:disclosure` setelah build produksi. Tes memakai tiga browser, server lokal sementara di 3098, identitas sintetis, PostgreSQL terpisah dan status escrow simulasi.
+
+Di halaman program, **Researchers** membuka **My reports** dan **Rewards** untuk escrow yang sedang dilihat. **Projects** memuat **Workspace** dan tautan untuk membuat program baru. Pilih **Resources → Guided demo** untuk mengikuti simulasi pembayaran.
+
+## Masuk ke Workspace
+
+Hubungkan wallet uji di BSC Testnet, buka [Workspace](http://127.0.0.1:3097/workspace), lalu pilih **Sign in**. Cocokkan alamat situs lengkap, termasuk `http://` dan port, dengan tab yang sedang dibuka. Pesan login berlaku lima menit dan tidak memerlukan gas. Jika ada permintaan yang masih menunggu, selesaikan atau batalkan di wallet sebelum mencoba lagi. Jika sesi tidak tersimpan, periksa izin cookie untuk alamat itu. Gunakan alamat yang sama selama pengujian karena `localhost` dan `127.0.0.1` memiliki sesi masing-masing.
+
+**Researcher wallet** berarti login berhasil dan akun itu tidak mengelola program yang dipilih. Buka **View my reports** atau pilih program yang kamu kelola.
 
 ## Buat program sendiri
 
@@ -26,6 +34,10 @@ Pilih **Authorize** untuk memberi escrow izin operator cUSDCMock selama 30 menit
 Untuk menutup, pilih **Settings** → **Review closure** → **Close intake**. Ini permanen. Deposit dan laporan baru berhenti. Otorisasi penerima dan reservasi baru hanya mungkin sampai waktu blok mencapai `refundAfter`. Setelah itu pilih **Review refund**, konfirmasi pengembalian dan finalisasi bukti. Saldo tersedia yang tersisa dikembalikan ke sponsor. Reward yang telah dicadangkan masih dapat diklaim setelah `Settled`.
 
 ## Laporkan dan bayar
+
+Sebelum tanda tangan, periksa batas reward dan jendela reservasi. Consent mengizinkan triager menunjuk wallet untuk satu award. Sponsor menentukan nominal. Status **Eligible** berarti penerima sudah diotorisasi, **Reserved** berarti escrow telah memisahkan dananya, dan **Paid** berarti transfer sudah dikonfirmasi. Laporan yang diterima belum menjamin pembayaran.
+
+Pantau lima langkah pembayaran di halaman reward. Saat ada operasi tertunda, aplikasi mengecek proof untuk hasil publik tanpa menandatangani transaksi. Pilih **Finalize** setelah proof tersedia. Waktu di layar dihitung sejak tab mengamati operasi itu. Angka pembanding Relay berasal dari satu pembayaran. Setelah reload, periksa receipt yang tertunda sebelum mengirim tindakan lain.
 
 | Pelaku | Aksi | Yang perlu diperiksa |
 | --- | --- | --- |
@@ -58,7 +70,8 @@ Triager baru menyiapkan kunci dan sponsor mengulangi persetujuan fingerprint. Un
 | Situasi | Tindakan |
 | --- | --- |
 | Deployment sudah terkirim | Gunakan **Check deployment** dari wallet dan origin yang sama. Jika perlu masukkan hash transaksi asli. Jangan deploy ulang hanya karena konfirmasi lambat. |
-| Transaksi belum muncul | Periksa hash di BscScan dan pilih **Check receipt**. **Retry saving link** hanya mengulang pencatatan receipt. |
+| Transaksi belum muncul | Periksa hash di BscScan dan pilih **Check receipt**. **Retry saving link** hanya mengulang pencatatan receipt. Jika gagal, tautan berpindah ke belakang antrean agar receipt lain bisa disimpan. |
+| Consent kedaluwarsa | Sebelum otorisasi, gunakan **Renew consent in My reports** dari Rewards. Sponsor tidak menerima tenggat pribadi, nonce atau tanda tangan penulis lewat daftar reward. |
 | Bukti Zama terlambat | Periksa nomor operasi. Lanjutkan **Finalize** untuk ID yang sama setelah relayer siap. Siapa pun bisa membawa bukti valid. Jika sudah difinalisasi pihak lain, refresh status. |
 | Transfer klaim nol atau parsial | Nilai nol mengembalikan `Reserved`. Dalam `Reconcile`, V2 menyediakan **Claim remaining reward** untuk sisa. V1 perlu rekonsiliasi manual. |
 | Consent kedaluwarsa | Pilih **Renew expired consent** di **My reports** selama jendela review masih terbuka dan award belum diotorisasi. |

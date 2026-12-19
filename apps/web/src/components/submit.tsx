@@ -5,6 +5,7 @@ import { CheckCircle2, LockKeyhole } from "lucide-react";
 import type { PrivateKey } from "openpgp";
 import { AuthGate, type Session } from "./wallet";
 import { KeyGate } from "./report-key";
+import { RewardTerms } from "./payment-progress";
 import { Back, Empty, Retry } from "./common";
 import { api, errorLabel } from "@/lib/api";
 import { fileTypes, readEvidence } from "@/lib/evidence";
@@ -67,7 +68,7 @@ function Form({ session, secret, reviewer, paused }: {
       <label>Evidence (optional)<input type="file" name="evidence" multiple accept={fileTypes}/>
         <small>Up to 3 files, 2 MB total. PNG, JPEG, PDF, TXT, WebM or MP4. Filenames and contents are encrypted with your report.</small></label>
       <label className="check"><input type="checkbox" required/>This report contains synthetic data only</label>
-      <p className="subtle">Sign a 30-day consent so the triager can authorize this wallet if your report qualifies. No token approval is requested.</p>
+      <RewardTerms project={project}/>
       <div className="end-actions"><Link href={programPath(project)} className="btn secondary">Cancel</Link>
         <button className="btn" type="submit" disabled={paused}>{busy || "Encrypt & submit"}</button></div>
     </fieldset>

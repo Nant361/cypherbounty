@@ -4,7 +4,7 @@ pragma solidity ^0.8.27;
 import {ProgramEscrowTest} from "./ProgramEscrow.t.sol";
 import {ProgramEscrow} from "../src/ProgramEscrow.sol";
 import {ProgramEscrowV2} from "../src/ProgramEscrowV2.sol";
-import {euint8, euint128, externalEuint64} from "@fhevm/solidity/lib/FHE.sol";
+import {euint8, euint64, euint128, externalEuint64} from "@fhevm/solidity/lib/FHE.sol";
 import {ICleartextErrors} from "@fhevm/forge/ICleartextErrors.sol";
 
 /// Run the original end-to-end settlement suite against V2 through the frozen V1 interface.
@@ -97,6 +97,81 @@ contract ProgramEscrowV2Test is ProgramEscrowTest {
 
     function _wholeAvailable() private returns (uint64) {
         return decrypt(escrow.available(), address(escrow), "owner") / UNIT;
+    }
+
+    function test_PlaygroundCases() public {
+        _reserveFirst();
+        _claim(A);
+        _authorize(B, 2);
+        uint64[4] memory amounts = [uint64(10), 60, 70, 120];
+        for (uint256 i; i < amounts.length; ++i) {
+            uint256 checkpoint = vm.snapshotState();
+            uint64 amount = amounts[i];
+            _assertAvailable(60 * UNIT);
+            _reserve(B, amount * UNIT);
+            bool accepted = amount <= 60;
+            _finalize(escrow, accepted ? SUCCESS : ZERO);
+            assertTrue(
+                escrow.statusOf(B) == (accepted ? ProgramEscrow.Status.Reserved : ProgramEscrow.Status.NeedsRevision)
+            );
+            _assertAvailable((accepted ? 60 - amount : 60) * UNIT);
+            emit log_named_uint("request", amount);
+            emit log_named_uint("status", uint8(escrow.statusOf(B)));
+            emit log_named_uint("available", _wholeAvailable());
+            assertTrue(vm.revertToState(checkpoint));
+        }
+    }
+
+    function test_PlaygroundPermissions() public {
+        _reserveFirst();
+        _claim(A);
+        _authorize(B, 2);
+        _reserve(B, 10 * UNIT);
+        _finalize(escrow, SUCCESS);
+        _claim(B);
+        vm.prank(researcher);
+        v2().recordReputation(B);
+        _probeAmount("budget", escrow.available(), 50 * UNIT, false);
+        _probeAmount("reward", escrow.awardAmount(B), 10 * UNIT, true);
+        _probeAmount("paid", escrow.awardTransferred(B), 10 * UNIT, true);
+
+        euint128 handle = v2().reputation(researcher);
+        assertEq(decrypt(handle, address(escrow), "researcher"), 10 * UNIT);
+        _denyEarnings(handle, outsider, "outsider");
+        _denyEarnings(handle, owner, "owner");
+        _denyEarnings(handle, triager, "triager");
+        emit log_named_string("earnings", "researcher");
+    }
+
+    function _probeAmount(string memory field, euint64 handle, uint64 value, bool shared) private {
+        assertEq(decrypt(handle, address(escrow), "owner"), value);
+        if (shared) assertEq(decrypt(handle, address(escrow), "researcher"), value);
+        else _denyAmount(handle, researcher, "researcher");
+        _denyAmount(handle, triager, "triager");
+        _denyAmount(handle, outsider, "outsider");
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                ICleartextErrors.CleartextErrorHandleNotAllowedForPublicDecryption.selector, euint64.unwrap(handle)
+            )
+        );
+        this.readPublicAmount(handle);
+        emit log_named_string(field, shared ? "owner researcher" : "owner");
+    }
+
+    function _denyAmount(euint64 handle, address reader, string memory label) private {
+        _expectDenial(euint64.unwrap(handle), reader);
+        this.readAmount(handle, label);
+    }
+
+    function _denyEarnings(euint128 handle, address reader, string memory label) private {
+        _expectDenial(euint128.unwrap(handle), reader);
+        this.readReputation(handle, label);
+    }
+
+    function _expectDenial(bytes32 handle, address reader) private {
+        vm.expectRevert(
+            abi.encodeWithSelector(ICleartextErrors.CleartextErrorUserNotAuthorizedForDecrypt.selector, handle, reader)
+        );
     }
 
     function _wholePaid(bytes32 id) private returns (uint64) {

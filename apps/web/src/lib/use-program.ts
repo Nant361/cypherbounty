@@ -7,8 +7,8 @@ import { programApi, sandbox, type Program, type Project } from "./program";
 export const ProjectContext = createContext<Project>(sandbox);
 export const useProject = () => useContext(ProjectContext);
 
-export function useCatalog() {
-  return useQuery({ queryKey: ["catalog"], queryFn: () => api<Project[]>("programs"),
+export function useCatalog(enabled = true) {
+  return useQuery({ queryKey: ["catalog"], queryFn: () => api<Project[]>("programs"), enabled,
     refetchInterval: 60_000, staleTime: 0 });
 }
 

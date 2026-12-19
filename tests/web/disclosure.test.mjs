@@ -89,7 +89,7 @@ test("three signed-in browsers keep the reviews separate and require fresh conse
           throw Error("The test wallet can only sign messages");
         }
         const message = hexToString(params[0]);
-        if (message.startsWith(new URL(origin).host+" wants you to sign in with your Ethereum account:")) {
+        if (message.startsWith(origin+" wants you to sign in with your Ethereum account:")) {
           assert.ok(message.includes("URI: "+origin+"\nVersion: 1\nChain ID: 97\n"));
         } else {
           const {rows:[draft]} = await db.query("SELECT revision,digest FROM disclosures WHERE report_id=$1",[id]);

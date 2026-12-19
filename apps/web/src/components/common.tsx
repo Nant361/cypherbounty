@@ -9,23 +9,31 @@ export function Back({ href = "/", children = "Back to program" }: { href?: stri
   return <Link href={href} className="back"><ArrowLeft size={18} />{children}</Link>;
 }
 
-export function Dialog({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
+type DialogProps = { title: string; close: () => void; children: ReactNode };
+
+export function Modal({ title, close, children, heading }: DialogProps & { heading?: string }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const heading = useId();
   useEffect(() => {
     const dialog = ref.current!;
     dialog.showModal();
     return () => dialog.close();
   }, []);
-  return <dialog ref={ref} onCancel={close} aria-labelledby={heading}
+  return <dialog ref={ref} onCancel={close} aria-labelledby={heading} aria-label={heading ? undefined : title}
     onClick={event => { if (event.target === ref.current) close(); }}>
+    {children}
+  </dialog>;
+}
+
+export function Dialog({ title, close, children }: DialogProps) {
+  const heading = useId();
+  return <Modal title={title} close={close} heading={heading}>
     <section className="dialog-body">
       <div className="between"><h2 id={heading}>{title}</h2>
         <button className="icon" onClick={close} aria-label="Close dialog"><X size={18} /></button>
       </div>
       {children}
     </section>
-  </dialog>;
+  </Modal>;
 }
 
 export function CopyAddress({ value, full = false }: { value: string; full?: boolean }) {

@@ -16,6 +16,7 @@ test-results/
 apps/web/public/fhe-worker.js
 
 apps/web/next-env.d.ts
+apps/v2-test-*/
 
 # Local secrets, exports and inspection artifacts must stay out of public commits.
 *.asc

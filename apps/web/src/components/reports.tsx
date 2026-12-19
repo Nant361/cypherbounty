@@ -14,6 +14,7 @@ import { ProgramSwitcher } from "./program-switcher";
 import type { Content } from "@/lib/seal";
 import { Retry, Empty } from "./common";
 import { KeyGate } from "./report-key";
+import { PaymentProgress, RewardTerms } from "./payment-progress";
 import { Handoff, ReviewDetails } from "./review";
 import { AuthGate, type Session } from "./wallet";
 import { useActions, useAward } from "./transactions";
@@ -22,21 +23,27 @@ export function useReports(session: Session, view: "inbox" | "funding" | "mine" 
   return useQuery({
     queryKey: ["reports", session.project.address, view, session.account,session.project.triagerEpoch],
     queryFn: () => api<Report[]>(programApi(session.project, "reports?view=" + view), session.account),
-    refetchInterval: 30_000,
+    // Reviews and Rewards share a query. Another wallet can accept a report between tab switches.
+    staleTime: 0, refetchInterval: 30_000,
   });
 }
 function Authorization({ report }: { report: Report }) {
-  const escrow = escrowAt(useProject().address);
+  const project = useProject();
+  const escrow = escrowAt(project.address);
   const { program, run, busy } = useActions();
   const award = useAward(report.awardId, report.author);
   const consent = report.consent!;
   if (award.error) return <Retry retry={award.refetch} />;
   if (!award.data) return <p role="status">Checking authorization…</p>;
-  if (award.data.state !== "Awaiting authorization") return <p>Reward status · {award.data.state}</p>;
-  if (!reviewOpen(program)) return <p>The review window has ended.</p>;
-  if (consent.deadline <= program.timestamp) return <p>Ask the researcher to renew consent from My reports.</p>;
+  const expired = consent.deadline <= program.timestamp;
+  const progress = <PaymentProgress award={award.data} program={program} project={project} role="triager" expired={expired}/>;
+  if (award.data.state !== "Awaiting authorization" || !reviewOpen(program) || expired) return <>
+    <p>Reward status · {award.data.state}</p>{progress}
+  </>;
   return <div className="stack">
-    <p>Confirm the recipient before authorizing. The reward reference and wallet will be public.</p>
+    {progress}
+    <p>Confirm the recipient before {new Date(consent.deadline * 1000).toLocaleString("en-GB", { timeZoneName: "short" })}.
+      The reward reference and wallet will be public.</p>
     <code>{report.author}</code>
     <button className="btn" disabled={busy || !!program.pending} onClick={() => run("Checking consent…", async () => ({
       to: escrow.address, data: encodeFunctionData({ abi: escrow.abi, functionName: "authorizeAward",
@@ -46,6 +53,7 @@ function Authorization({ report }: { report: Report }) {
 }
 
 function Renewal({ report, busy, renew }: { report: Report; busy: boolean; renew: () => void }) {
+  const project = useProject();
   const program = useProgram();
   // Unreviewed reports have no onchain reward. Keep their random references out of RPC requests.
   const accepted = isAccepted(report.state);
@@ -58,7 +66,10 @@ function Renewal({ report, busy, renew }: { report: Report; busy: boolean; renew
     if (!award.data) return <p role="status">Checking authorization…</p>;
     if (award.data.state !== "Awaiting authorization") return <p>Reward status · {award.data.state}</p>;
   }
-  return <button className="btn secondary" disabled={busy} onClick={renew}>Renew expired consent</button>;
+  return <>
+    <RewardTerms project={project}/>
+    <button className="btn secondary" disabled={busy} onClick={renew}>Renew expired consent</button>
+  </>;
 }
 
 function ReportRow({ report, secret, session, inbox, checkedAt }: {
@@ -108,7 +119,7 @@ function ReportRow({ report, secret, session, inbox, checkedAt }: {
       {inbox && report.state === "Submitted" &&
         <button className="btn" disabled={busy} onClick={() => decide("In review")}>Start review</button>}
       {inbox && report.state === "In review" && <>
-        <p>Choose a final decision. Only accepted reports are eligible for rewards.</p>
+        <p>Accepting a report allows you to authorize the researcher’s wallet. Only the sponsor can reserve funds.</p>
         <div className="row">
           <button className="btn" disabled={busy} onClick={() => decide("Accepted")}>Accept report</button>
           <button className="btn secondary" disabled={busy} onClick={() => decide("Duplicate")}>Mark duplicate</button>

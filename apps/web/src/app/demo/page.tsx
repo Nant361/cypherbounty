@@ -13,7 +13,10 @@ export default function Demo() {
   return <div className={styles.guide}>
     <Link href="/" className="back"><ArrowLeft size={17} aria-hidden/>Overview</Link>
     <h1>Guided demo</h1>
-    <p className={styles.subtitle}>Replay a local V2 contract test with synthetic values. No wallet, signatures or gas required.</p>
+    <div className={"between " + styles.subtitle}>
+      <p>Replay a local V2 contract test with synthetic values. No wallet or gas required.</p>
+      <Link href="/demo/playground" className="btn secondary">Try the privacy playground</Link>
+    </div>
     <Walkthrough/>
     <TestnetReceipts/>
     <div className={styles.more}>

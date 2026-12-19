@@ -56,10 +56,19 @@ async function session(t, options = {}) {
   await page.route(origin+"/api/auth/session", route => route.fulfill({json:{wallet:options.signedOut ? null : wallet}}));
   await page.route(origin+"/api/program",route => route.fulfill({json:state}));
   await page.route(origin+"/api/reports?*",route => route.fulfill({json:[]}));
+  if (options.localReads) {
+    await page.route(origin+"/api/programs",route=>route.fulfill({json:[]}));
+    await page.route(/^https?:\/\//,route=>{
+      const url = new URL(route.request().url());
+      if (url.origin === origin) return route.fallback();
+      blocked.push(url.hostname);
+      return route.abort();
+    });
+  }
   await options.routes?.(page);
   await page.route(/^https:\/\/bsc-testnet-(?:dataseed\.bnbchain\.org|rpc\.publicnode\.com)\/?$/, async route => {
     const req = route.request();
-    if (req.method() !== "POST") return route.continue();
+    if (req.method() !== "POST") return options.localReads ? route.abort() : route.continue();
     const call = req.postDataJSON();
     const reply = result => route.fulfill({json:{id:call.id,jsonrpc:"2.0",result},headers:{"access-control-allow-origin":"*"}});
     if (call.method === "eth_estimateGas") return reply("0x70000");
@@ -70,9 +79,11 @@ async function session(t, options = {}) {
       const results = calls.map(item => {
         assert.ok(isAddressEqual(item.target,deployed.vault));
         const {functionName,args} = decodeFunctionData({abi:programEscrowAbi,data:item.callData});
-        assert.equal(args[0],options.records[0].awardId);
+        const demo = wallet === sponsor && [deployed.awardId, web.awardId].includes(args[0]);
+        if (!demo) assert.equal(args[0],options.records[0].awardId);
         assert.ok(["statusOf","recipientOf"].includes(functionName));
-        const result = functionName === "statusOf" ? options.awardStatus : wallet;
+        const result = functionName === "statusOf" ? (demo ? 6 : options.awardStatus) :
+          (demo ? deployed.accounts.recipient : options.records[0].author);
         return {success:true,returnData:encodeFunctionResult({abi:programEscrowAbi,functionName,result})};
       });
       return reply(encodeFunctionResult({abi,functionName:"aggregate3",result:results}));
@@ -81,6 +92,20 @@ async function session(t, options = {}) {
       const { functionName } = decodeFunctionData({abi:tokenAbi, data:call.params[0].data});
       const result = functionName === "isOperator" ? Boolean(options.operator) : zeroHash;
       return reply(encodeFunctionResult({abi:tokenAbi,functionName,result}));
+    }
+    if (options.localReads) {
+      if (call.method === "eth_chainId") return reply("0x61");
+      if (call.method === "eth_blockNumber") return reply("0x64");
+      if (call.method === "eth_call" && isAddressEqual(call.params[0].to, deployed.vault)) {
+        const {functionName} = decodeFunctionData({abi:programEscrowAbi,data:call.params[0].data});
+        if (functionName === "pendingId") {
+          options.localReads.push(functionName);
+          return reply(zeroHash);
+        }
+        if (["awardTransferred","awardAmount","available"].includes(functionName)) return reply(zeroHash);
+      }
+      blocked.push(call.method);
+      return route.abort();
     }
     if (!["eth_blockNumber","eth_getCode","eth_getBlockByNumber","eth_chainId","eth_call",
       "eth_getTransactionReceipt","eth_getTransactionByHash"].includes(call.method)) {
@@ -156,6 +181,115 @@ test("a sponsor can revoke the operator while deposit finalization is pending", 
   assert.equal(Number(attempts[0].args[1]),0);
 });
 
+test("a pending reservation checks only the public result, survives reload and offers a read-only retry", async t => {
+  const mock = await reportsFixture(false,["Accepted"]);
+  const localReads = [];
+  const pending = {operation:"Reservation",id:"17",award:mock.records[0].awardId};
+  const {page,attempts} = await session(t,{...mock,wallet:sponsor,localReads,awardStatus:2,
+    program:{pending}});
+  const retry = button(page,"Check proof again");
+  await retry.waitFor();
+  assert.ok(localReads.length > 0);
+  assert.ok(await button(page,"Finalize reservation").isDisabled());
+  await button(page.locator("main"),"Rewards").click();
+  const progress = page.locator("section.panel").filter({hasText:"Report " + mock.records[0].id.slice(0,8)})
+    .getByRole("list",{name:"Payment progress"});
+  await progress.locator('[aria-current="step"]').filter({hasText:"Confirm reserve"}).waitFor();
+  await link(page,"View pending operation").click();
+  assert.equal(new URL(page.url()).hash,"#pending-operation");
+  const key = "cb-observed:"+deployed.vault+":"+sponsor;
+  const first = await page.evaluate(key => sessionStorage.getItem(key),key);
+  assert.match(first,/^17:\d{13}$/);
+  await layout(page);
+  await page.reload();
+  await progress.waitFor();
+  await retry.waitFor();
+  assert.equal(await page.evaluate(key => sessionStorage.getItem(key),key),first);
+  const before = localReads.length;
+  await retry.focus();
+  const checked = page.waitForResponse(() => localReads.length > before, {timeout:8000});
+  await page.keyboard.press("Enter");
+  await checked;
+  await retry.waitFor();
+  assert.ok(localReads.length > before);
+  assert.deepEqual(attempts,[]);
+  await button(page,"Dark mode").click();
+  await layout(page);
+  await accessible(page);
+  await screenshot(page,"pending-reservation");
+});
+
+test("reward progress distinguishes eligibility, revision, the reservation cutoff and a funded claim", async t => {
+  const mock = await reportsFixture(false,["Accepted"]);
+  const options = {...mock,path:"/rewards",localReads:[],awardStatus:0};
+  mock.records[0].consentDeadline = mock.records[0].consent.deadline;
+  delete mock.records[0].consent;
+  const {page,attempts} = await session(t,options);
+  const progress = page.getByRole("list",{name:"Payment progress"});
+  assert.equal(await link(page,"Renew consent in My reports").getAttribute("href"),"/reports");
+  options.awardStatus = 1;
+  await page.reload();
+  await page.getByText(/Eligibility does not guarantee payment/).waitFor();
+  assert.equal(await link(page,"Renew consent in My reports").count(),0);
+  assert.equal(await progress.locator('[data-done="true"]').count(),1);
+  await layout(page);
+  await accessible(page);
+  options.awardStatus = 3;
+  await page.reload();
+  await page.getByText(/sponsor can revise the amount/).waitFor();
+  await page.route(origin+"/api/program",route=>route.fulfill({json:{
+    phase:"Intake closed",pending:null,timestamp:200,refundAfter:200,
+  }}));
+  await page.reload();
+  await page.getByText(/reservation window has ended/).waitFor();
+  assert.equal(await progress.locator('[aria-current="step"]').count(),0);
+  options.awardStatus = 4;
+  await page.reload();
+  await button(page,"Claim reward").waitFor();
+  await page.getByText(/Your reward is set aside/).waitFor();
+  assert.equal(await progress.locator('[data-done="true"]').count(),3);
+  await page.setViewportSize({width:1280,height:900});
+  await layout(page);
+  await accessible(page);
+  await screenshot(page,"reward-reserved");
+  options.awardStatus = 6;
+  await page.reload();
+  await page.getByText(/confirmed the full transfer/).waitFor();
+  assert.equal(await progress.locator('[data-done="true"]').count(),5);
+  assert.equal(await button(page,"Claim reward").count(),0);
+  assert.deepEqual(attempts,[]);
+});
+
+test("reward progress resumes each unsaved activity link without a new wallet call", async t => {
+  const {page,attempts} = await session(t,{localReads:[]});
+  const key = "cb-tx:"+deployed.vault+":"+sponsor+":history";
+  const hashes = [web.transactions.finalizeOverBudget,web.transactions.finalizeReserve];
+  const saved = [];
+  await page.route(origin+"/api/receipts",route=>{
+    const {hash} = route.request().postDataJSON();
+    saved.push(hash);
+    if (saved.length===1) return route.fulfill({status:422,json:{error:"First link unavailable"}});
+    return route.fulfill({json:{hash}});
+  });
+  await button(page,"Settings").waitFor();
+  await page.evaluate(([key,hashes])=>localStorage.setItem(key,hashes.join(":")),[key,hashes]);
+  await page.reload();
+  await page.getByText(/2 links are waiting/).waitFor();
+  await layout(page);
+  await button(page,"Retry saving link").click();
+  await page.getByText(/Could not save/).waitFor();
+  assert.equal(await page.evaluate(key=>localStorage.getItem(key),key),[hashes[1],hashes[0]].join(":"));
+  await button(page,"Retry saving link").click();
+  await page.getByText(/2 links are waiting/).waitFor({state:"detached"});
+  assert.equal(await page.evaluate(key=>localStorage.getItem(key),key),hashes[0]);
+  await page.reload();
+  await button(page,"Retry saving link").click();
+  await button(page,"Retry saving link").waitFor({state:"detached"});
+  assert.equal(await page.evaluate(key=>localStorage.getItem(key),key),null);
+  assert.deepEqual(saved,[...hashes,hashes[0]]);
+  assert.deepEqual(attempts,[]);
+});
+
 test("refund is locked before settlement and requires explicit confirmation afterwards", async t => {
   const waiting = await session(t,{program:{phase:"Intake closed", refundAfter:200, timestamp:199}});
   await button(waiting.page,"Settings").click();
@@ -182,10 +316,13 @@ test("pending receipt can be checked after a reload and confirmed without sendin
   await page.reload();
   await button(page,"Check receipt").click();
   await page.getByText(/Reservation declined/).waitFor();
+  await button(page,"Retry saving link").waitFor();
+  await page.reload();
   await button(page,"Retry saving link").click();
   await button(page,"Retry saving link").waitFor({state:"detached"});
   assert.deepEqual(saved,[{hash:web.transactions.finalizeOverBudget},{hash:web.transactions.finalizeOverBudget}]);
   assert.equal(await page.evaluate(key=>localStorage.getItem(key),key),null);
+  assert.equal(await page.evaluate(key=>localStorage.getItem(key),key+":history"),null);
   assert.equal(attempts.length,0);
 });
 
@@ -217,9 +354,12 @@ test("triager reviews synthetic duplicates and rejected reports without an award
 
 test("the author can renew expired consent on the same report",async t => {
   const mock = await reportsFixture(false,["Submitted"]);
-  const {page, attempts} = await session(t,{...mock,path:"/reports"});
+  const {page, attempts} = await session(t,{...mock,path:"/reports",localReads:[]});
   await mock.restore(page);
   await page.locator(".reports .item").click();
+  await page.getByText(/For 30 days, the triager/).waitFor();
+  await page.getByText(/Acceptance does not guarantee payment/).waitFor();
+  await page.getByText(/up to 100 cUSDC and has 2 days/).waitFor();
   await button(page,"Renew expired consent").click();
   await button(page,"Renew expired consent").waitFor({state:"detached"});
   assert.deepEqual(mock.signed,[mock.records[0].awardId]);

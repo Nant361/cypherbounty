@@ -36,9 +36,14 @@ test("both live escrows have distinct public policy, activity and scoped navigat
   await project.click();
   await page.waitForURL(origin+base);
   await page.getByRole("heading",{name:lab.policy.title,exact:true}).waitFor();
-  for(const [label,section] of [["My reports","reports"],["Rewards","rewards"],["Workspace","workspace"]]) {
-    assert.equal(await link(page,label).getAttribute("href"),base+"/"+section);
-  }
+  const nav = page.getByRole("navigation",{name:"Main"});
+  await button(nav,"Researchers").click();
+  assert.equal(await link(nav,"My reports").getAttribute("href"),base+"/reports");
+  assert.equal(await link(nav,"Rewards").getAttribute("href"),base+"/rewards");
+  await button(nav,"Projects").click();
+  assert.equal(await link(nav,"Workspace").getAttribute("href"),base+"/workspace");
+  assert.equal(await link(nav,"Create program").getAttribute("href"),"/programs/new");
+  await page.keyboard.press("Escape");
   await button(page,"View scope").click();
   for(const item of lab.policy.scope)await page.locator(".tab-body").getByText(item,{exact:true}).waitFor();
   await button(page,"Rules").click();

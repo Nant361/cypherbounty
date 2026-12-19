@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { request } from "@playwright/test";
+import { hexToString, isAddressEqual } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { origin } from "./browser.mjs";
+import { parseSiweMessage, validateSiweMessage } from "viem/siwe";
+import { button, connect, injectWallet, launch, origin } from "./browser.mjs";
+import { accessible, layout, screenshot } from "./checks.mjs";
 import { sandbox } from "../../apps/web/src/lib/program.ts";
+import { checkChallenge, signInError } from "../../apps/web/src/lib/sign-in.ts";
 
 test("local SIWE session checks, private views, single-use challenge and logout", async t => {
   const client = await request.newContext({ baseURL: origin, extraHTTPHeaders: { Origin: origin } });
@@ -30,8 +34,13 @@ test("local SIWE session checks, private views, single-use challenge and logout"
   const challengeCookie = snapshot.cookies.find(c => c.name === "cb-challenge");
   assert.ok(challengeCookie?.httpOnly && challengeCookie.sameSite === "Strict");
   const { message } = await response.json();
-  assert.ok(message.startsWith(new URL(origin).host + " wants you to sign in with your Ethereum account:\n" + account.address));
+  assert.ok(message.startsWith(origin + " wants you to sign in with your Ethereum account:\n" + account.address));
   assert.ok(message.includes("URI: " + origin + "\nVersion: 1\nChain ID: 97\n"));
+  const site = new URL(origin);
+  checkChallenge(message, account.address, site);
+  assert.throws(() => checkChallenge(message.replace(/^http:\/\//,""), account.address, site));
+  assert.throws(() => checkChallenge(message, other.address, site));
+  assert.throws(() => checkChallenge(message, account.address, new URL("http://localhost:3097")));
   const signed = { signature: await account.signMessage({ message }) };
   const verified = await client.post(verify, { data: signed });
   assert.equal(verified.status(), 200);
@@ -61,4 +70,76 @@ test("local SIWE session checks, private views, single-use challenge and logout"
   assert.equal((await query()).status(), 401);
   const result = await client.get("/api/auth/session", { headers });
   assert.deepEqual(await result.json(), { wallet: null });
+});
+
+test("sign-in failures give stage-specific guidance without echoing provider data", () => {
+  const raw = "private request details";
+  for (const [code,expected] of [
+    [4001,/declined/],[-32002,/pending/],[4100,/Reconnect/],[4900,/BSC Testnet/],
+    [4901,/BSC Testnet/],[4200,/personal_sign/],[-32601,/personal_sign/],[-32603,/Unlock/],
+  ]) {
+    const text = signInError(new Error("Wallet request failed", {cause:{code,message:raw}}),"signature");
+    assert.match(text,expected);
+    assert.ok(!text.includes(raw));
+  }
+  assert.match(signInError(new Error(raw),"challenge"),/start sign-in/);
+  assert.match(signInError(new Error(raw),"verification"),/verify the signature/);
+  assert.match(signInError(new Error(raw),"session"),/cookies/);
+});
+
+test("Workspace retries a pending signature with a fresh origin-bound message and checks the session", async t => {
+  const browser = await launch();
+  t.after(()=>browser.close());
+  const context = await browser.newContext({viewport:{width:1280,height:850},reducedMotion:"reduce"});
+  const page = await context.newPage();
+  page.setDefaultTimeout(10000);
+  const account = privateKeyToAccount(generatePrivateKey());
+  const main = page.locator("main");
+  const sign = button(main,"Sign in");
+  const nonces = new Set();
+  let verified = 0;
+  page.on("request",r=>{ if (r.url()===origin+"/api/auth/verify") verified++; });
+  await injectWallet(page,account.address,async (method,[hex,from])=>{
+    assert.equal(method,"personal_sign");
+    assert.ok(isAddressEqual(from,account.address));
+    const message = hexToString(hex);
+    const fields = parseSiweMessage(message);
+    const site = new URL(page.url());
+    assert.ok(fields.uri === site.origin && validateSiweMessage({
+      scheme:site.protocol.slice(0,-1),domain:site.host,chainId:97,address:account.address,message:fields,
+    }));
+    assert.ok(fields.nonce && !nonces.has(fields.nonce));
+    nonces.add(fields.nonce);
+    if (nonces.size===1) throw new Error("Request already pending");
+    return account.signMessage({message});
+  });
+  await connect(page,"/workspace");
+  await button(page,"Dark mode").click();
+  await sign.click();
+  await main.getByRole("alert").filter({hasText:/pending/}).waitFor();
+  assert.equal(verified,0);
+  await layout(page);
+  await accessible(page);
+  await screenshot(page,"pending-signature");
+  await sign.click();
+  await main.getByText("Researcher wallet",{exact:true}).waitFor();
+  assert.equal(nonces.size,2);
+  assert.equal(verified,1);
+  assert.equal(await main.getByRole("alert").count(),0);
+  await page.reload();
+  await main.getByText("Researcher wallet",{exact:true}).waitFor();
+  await screenshot(page,"workspace-signed-in");
+  await page.locator(".wallet-btn").click();
+  await button(page,"Disconnect").click();
+  await main.getByText("Connect your wallet",{exact:true}).waitFor();
+  // A verified response alone must not unlock a private page if the session cookie is missing.
+  await page.route(origin+"/api/auth/session",route=>route.fulfill({json:{wallet:null}}));
+  await connect(page,"/workspace");
+  await sign.click();
+  await main.getByRole("alert").filter({hasText:/cookies/}).waitFor();
+  assert.equal(verified,2);
+  assert.equal(await main.getByText("Researcher wallet",{exact:true}).count(),0);
+  await page.locator(".wallet-btn").click();
+  await button(page,"Disconnect").click();
+  await main.getByText("Connect your wallet",{exact:true}).waitFor();
 });

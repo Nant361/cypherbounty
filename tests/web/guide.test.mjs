@@ -49,7 +49,7 @@ const fields = {
 
 test("home and demo fit both themes with no wallet or application data",async t=>{
   const page=await open(t);
-  for (const [path,name] of [["/","overview"],["/demo","guide"]]) {
+  for (const [path,name] of [["/","overview"],["/demo","guide"],["/demo/playground","playground"]]) {
     await page.goto(origin+path);
     await ready(page);
     assert.equal(await page.locator("h1").count(),1);
@@ -68,11 +68,177 @@ test("home and demo fit both themes with no wallet or application data",async t=
   }
 });
 
+test("desktop navigation supports hover, keyboard and direct resource links",async t=>{
+  const page=await open(t);
+  await page.goto(origin);
+  await ready(page);
+  const header=page.getByRole("banner");
+  const nav=header.getByRole("navigation",{name:"Main"});
+  const projects=button(nav,"Projects");
+  const researchers=button(nav,"Researchers");
+  const resources=button(nav,"Resources");
+  assert.ok(await link(header,"Explore bounties").isVisible());
+  assert.ok(await button(header,"Connect wallet").isVisible());
+  assert.equal(await link(page.locator("main"),"Browse programs").count(),0);
+
+  await researchers.hover();
+  await link(nav,"My reports").hover();
+  assert.equal(await researchers.getAttribute("aria-expanded"),"true");
+  assert.doesNotMatch(await header.innerText(),/audit comp/i);
+  await link(header,"CipherBounty").hover();
+  await link(nav,"My reports").waitFor({state:"hidden"});
+
+  await resources.focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  assert.equal(await nav.locator("a:focus-visible").count(),1);
+  await layout(page);
+  await accessible(page);
+  await page.keyboard.press("Escape");
+  assert.equal(await resources.getAttribute("aria-expanded"),"false");
+  assert.ok(await resources.evaluate(el=>el.matches(":focus-visible")));
+  await resources.hover();
+  await link(nav,"Privacy playground").hover();
+  await screenshot(page,"desktop-resources",{fullPage:false});
+  assert.ok(await link(nav,"Privacy playground").isVisible());
+  await link(header,"CipherBounty").hover();
+  await link(nav,"Privacy playground").waitFor({state:"hidden"});
+  await projects.click();
+  await link(nav,"Workspace").waitFor();
+  assert.doesNotMatch(await header.innerText(),/audit comp/i);
+  await header.getByText("BSC Testnet",{exact:true}).click();
+  await link(nav,"Workspace").waitFor({state:"hidden"});
+  await projects.click();
+  await link(nav,"Create program").click();
+  await page.waitForURL(origin+"/programs/new");
+  await page.getByRole("heading",{name:"Create program",exact:true}).waitFor();
+  await projects.click();
+  assert.equal(await link(nav,"Create program").getAttribute("aria-current"),"page");
+  await resources.click();
+  assert.equal(await projects.getAttribute("aria-expanded"),"false");
+  assert.doesNotMatch(await header.innerText(),/audit comp/i);
+  await link(nav,"Guided demo").click();
+  await page.waitForURL(origin+"/demo");
+  await resources.click();
+  await link(nav,"Privacy playground").click();
+  await page.waitForURL(origin+"/demo/playground");
+  await resources.click();
+  await link(nav,"Testnet receipts").click();
+  await page.waitForURL(origin+"/demo#receipts");
+  await page.locator("#receipts").waitFor();
+  await page.waitForFunction(()=>document.querySelector("#receipts").getBoundingClientRect().top<innerHeight);
+  const bar=await header.boundingBox();
+  assert.equal(bar.y,0);
+  assert.ok((await page.locator("#receipts").boundingBox()).y>=bar.height);
+});
+
+test("mobile accordion works at 320px and releases the dialog on desktop resize",async t=>{
+  const page=await open(t,320,true);
+  await page.goto(origin);
+  await ready(page);
+  await button(page,"Dark mode").tap();
+  const menu=button(page,"Open navigation menu");
+  const dialog=page.getByRole("dialog",{name:"Navigation"});
+  assert.equal(await link(page,"Explore bounties").count(),0);
+  await menu.focus();
+  await page.keyboard.press("Enter");
+  await button(dialog,"Connect wallet").focus();
+  await page.keyboard.press("Enter");
+  await dialog.waitFor({state:"hidden"});
+  await page.getByRole("dialog",{name:"Connect wallet"}).waitFor();
+  await page.keyboard.press("Escape");
+  await page.locator(".wallet-btn:focus-visible").waitFor();
+  await menu.tap();
+  const resources=button(dialog,"Resources");
+  assert.equal(await resources.getAttribute("aria-expanded"),"false");
+  await resources.tap();
+  assert.equal(await resources.getAttribute("aria-expanded"),"true");
+  assert.equal(await link(dialog,"Explore bounties").getAttribute("href"),"/programs");
+  assert.doesNotMatch(await dialog.innerText(),/audit comp/i);
+  await layout(page);
+  await accessible(page);
+  await screenshot(page,"mobile-resources",{fullPage:false});
+  await link(dialog,"Privacy playground").tap();
+  await page.waitForURL(origin+"/demo/playground");
+  await dialog.waitFor({state:"hidden"});
+  await page.setViewportSize({width:960,height:820});
+  await menu.tap();
+  await button(dialog,"Researchers").tap();
+  await link(dialog,"Rewards").waitFor();
+  await page.setViewportSize({width:961,height:820});
+  await dialog.waitFor({state:"hidden"});
+  await link(page,"Explore bounties").waitFor();
+  await layout(page);
+  await button(page.getByRole("navigation",{name:"Main"}),"Projects").tap();
+  await link(page,"Workspace").waitFor();
+});
+
+test("privacy trials keep the four views in sync and preserve the independent access record", async t=>{
+  const page = await open(t);
+  await page.goto(origin+"/demo");
+  await ready(page);
+  await link(page,"Try the privacy playground").click();
+  await page.waitForURL(origin+"/demo/playground");
+  await ready(page);
+  const input = page.getByLabel("Requested reward in cUSDCMock");
+  const view = page.locator("main dl dd");
+  const record = await page.locator("#access table").textContent();
+  assert.equal(await page.locator("#access tbody td").count(),24);
+  for (const [value,accepted,left] of [["10",true,"50"],["60",true,"0"],["70",false,"60"],["120",false,"60"]]) {
+    await button(page,value).click();
+    assert.equal(await input.inputValue(),value);
+    const status = accepted ? "Reserved" : "Needs revision";
+    assert.match(await page.locator("#trial-note").innerText(), /Recorded V2 contract test/);
+    for (const [name,budget,reward,report,rec] of [
+      ["Public",false,false,false,false],["Sponsor",true,true,false,true],
+      ["Triager",false,false,true,true],["Researcher",false,true,true,false],
+    ]) {
+      await button(page,name).click();
+      assert.deepEqual(await view.allTextContents(),[status,budget ? left+" cUSDCMock" : "Private",
+        reward ? accepted ? value+" cUSDCMock" : "None reserved" : "Private",
+        report ? "Readable" : "Private",rec ? "10 cUSDCMock" : "Private"]);
+    }
+  }
+  await input.fill("59.999999");
+  assert.match(await page.locator("#trial-note").innerText(), /0.000001 cUSDCMock remains available/);
+  await input.fill("60.000001");
+  assert.match(await page.locator("#trial-note").innerText(), /exceeds the private balance/);
+  for (const invalid of ["","-1","0","1e4","1.0000001","18446744073709.551616"]) {
+    await input.fill(invalid);
+    assert.equal(await input.getAttribute("aria-invalid"),"true");
+    assert.equal(await view.first().textContent(),"Awaiting input");
+  }
+  await accessible(page);
+  await button(page,"Dark mode").click();
+  await page.setViewportSize({width:320,height:840});
+  await input.fill("18446744073709.551615");
+  assert.match(await page.locator("#trial-note").innerText(), /Browser calculation/);
+  await button(page,"Sponsor").click();
+  await layout(page);
+  await accessible(page);
+  assert.equal(await page.locator("#access table").textContent(),record);
+  await link(page,"Guided demo").click();
+  await page.waitForURL(origin+"/demo");
+  await link(page,"Overview").click();
+  await link(page,"Inspect decryption tests").click();
+  await page.waitForURL(origin+"/demo/playground#access");
+  await link(page,"Check testnet receipts").click();
+  await page.waitForURL(origin+"/demo#receipts");
+  await link(page,"Try the privacy playground").click();
+  await page.waitForURL(origin+"/demo/playground");
+  await page.route(origin+"/api/programs",route=>route.fulfill({json:[]}));
+  await link(page,"Browse programs").click();
+  await page.getByText("No matching programs",{exact:true}).waitFor();
+});
+
 for (const mobile of [false,true]) test((mobile?"mobile dark":"desktop light")+" role views and five replay steps",async t=>{
   const page=await open(t,mobile?390:1280,mobile);
   await page.goto(origin);
   await ready(page);
   if(mobile) await button(page,"Dark mode").click();
+  const home=await page.locator("main").textContent();
+  assert.doesNotMatch(home,/Start guided demo/i);
+  assert.doesNotMatch(home,/No wallet needed for the demo/i);
   const act=async target=>mobile ? target.tap() : target.click();
   for(const role of ["Sponsor","Triager","Researcher","Public"]) {
     await act(button(page,role));
@@ -81,7 +247,10 @@ for (const mobile of [false,true]) test((mobile?"mobile dark":"desktop light")+"
     await layout(page);
     if(role==="Sponsor") await screenshot(page,"sponsor-"+(mobile?"mobile":"desktop"));
   }
-  await act(link(page,"Start guided demo"));
+  if(mobile) await button(page,"Open navigation menu").tap();
+  const nav=page.getByRole("navigation",{name:mobile?"Mobile":"Main"});
+  await act(button(nav,"Resources"));
+  await act(link(nav,"Guided demo"));
   await page.waitForURL(origin+"/demo");
   await ready(page);
   for(let i=0;i<5;i++) {
@@ -117,7 +286,7 @@ for (const mobile of [false,true]) test((mobile?"mobile dark":"desktop light")+"
   await page.waitForURL(origin+"/");
   await ready(page);
   if(mobile) {
-    await button(page,"Open navigation").tap();
+    await button(page,"Open navigation menu").tap();
     await page.getByRole("dialog").waitFor();
     await page.keyboard.press("Escape");
   }
@@ -132,12 +301,18 @@ test("keyboard focus, anchor navigation, program catalog and BscScan destination
   await page.goto(origin);
   await ready(page);
   await page.keyboard.press("Tab");
+  assert.ok(await link(page,"Skip to content").evaluate(el=>el.matches(":focus-visible")));
   await page.keyboard.press("Enter");
   await page.keyboard.press("Tab");
-  assert.ok(await link(page,"Start guided demo").evaluate(el=>el.matches(":focus-visible")));
+  const firstAction=page.locator("main a[href], main button:enabled").first();
+  assert.ok(await firstAction.evaluate(el=>el.matches(":focus-visible")));
   const payout=examples[0].receipts[2].hash;
   await follow(page,link(page,short(payout)+" · Open Relay payout on BscScan"),explorer+"/tx/"+payout);
-  await link(page,"Start guided demo").focus();
+  const nav=page.getByRole("navigation",{name:"Main"});
+  await button(nav,"Resources").focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  assert.ok(await link(nav,"Guided demo").evaluate(el=>el.matches(":focus-visible")));
   await page.keyboard.press("Enter");
   await page.waitForURL(origin+"/demo");
   await button(page,stages[0]).focus();
@@ -159,7 +334,7 @@ test("keyboard focus, anchor navigation, program catalog and BscScan destination
   for(const path of ["/demo","/"]) {
     await page.goto(origin+path);
     await ready(page);
-    await link(page,"Browse programs").click();
+    await link(page,path==="/" ? "Explore bounties" : "Browse programs").click();
     await page.waitForURL(origin+"/programs");
     await page.getByText("No matching programs",{exact:true}).waitFor();
   }

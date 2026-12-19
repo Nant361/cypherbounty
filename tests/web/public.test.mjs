@@ -10,6 +10,18 @@ import { hexToString, isAddressEqual } from "viem";
 const deployed = JSON.parse(readFileSync("packages/chain/deployments/bsc-testnet.json", "utf8"));
 const web = JSON.parse(readFileSync("packages/chain/deployments/bsc-web.json", "utf8"));
 const sandbox = origin + "/programs/" + deployed.vault;
+const programRoutes = [
+  ["Researchers", "My reports", sandbox + "/reports"],
+  ["Researchers", "Rewards", sandbox + "/rewards"],
+  ["Projects", "Workspace", sandbox + "/workspace"],
+  [null, "Programs", origin + "/programs"],
+];
+async function checkDestination(page,label,url) {
+  await page.waitForURL(url);
+  await page.getByRole("heading",{name:label,exact:true}).waitFor();
+  const title = label + (url.startsWith(sandbox) ? " · CipherBounty Sandbox" : "") + " | CipherBounty";
+  await page.waitForFunction(expected=>document.title===expected,title);
+}
 let browser;
 before(async () => { browser = await launch(); });
 after(async () => { await browser?.close(); });
@@ -110,14 +122,18 @@ test("scope, rules, confirmed sandbox events, explorer destinations, catalog and
   await page.keyboard.press("Escape");
   await link(page,"Back to program").click();
   await page.waitForURL(sandbox);
-  for (const label of ["My reports","Rewards","Workspace","Programs"]) {
-    await link(page,label).click();
-    await page.getByRole("heading",{ name: label,exact:true }).waitFor();
+  const header = page.getByRole("banner");
+  for (const [group,label,url] of programRoutes) {
+    if (group) await button(header,group).click();
+    await link(header,group ? label : "Explore bounties").click();
+    await checkDestination(page,label,url);
+    assert.equal(await header.locator('nav button[aria-expanded="true"]').count(),0);
     await layout(page);
     await accessible(page);
   }
   await link(page,"CipherBounty").click();
-  await link(page,"Start guided demo").waitFor();
+  await page.waitForURL(origin+"/");
+  await page.locator("main #privacy").waitFor();
 });
 
 test("mobile activity recovers from outages and keeps confirmed rows during a failed refresh", async t => {
@@ -187,20 +203,25 @@ test("mobile menu, dialog keyboard operation and visible focus", async t => {
   const manual = page.getByRole("dialog",{name:"Copy address"});
   assert.equal(await manual.getByLabel("Address",{exact:true}).inputValue(),deployed.vault);
   await page.keyboard.press("Escape");
-  await button(page,"Open navigation").focus();
+  const menu = button(page,"Open navigation menu");
+  const dialog = page.getByRole("dialog",{name:"Navigation"});
+  await menu.focus();
   await page.keyboard.press("Enter");
-  await page.getByRole("dialog").waitFor();
+  await dialog.waitFor();
   await layout(page);
   await accessible(page);
-  await screenshot(page,"navigation");
+  await screenshot(page,"navigation",{fullPage:false});
   await page.keyboard.press("Escape");
   assert.equal(await page.getByRole("dialog").count(), 0);
-  await button(page,"Open navigation").click();
-  await button(page,"Close dialog").click();
-  for (const label of ["My reports","Rewards","Workspace","Programs"]) {
-    await button(page,"Open navigation").tap();
-    await link(page,label).tap();
-    await page.getByRole("heading",{name:label,exact:true}).waitFor();
+  await page.locator("button[aria-label='Open navigation menu']:focus-visible").waitFor();
+  await menu.click();
+  await button(dialog,"Close dialog").click();
+  for (const [group,label,url] of programRoutes) {
+    await menu.tap();
+    if (group) await button(dialog,group).tap();
+    await link(dialog,group ? label : "Explore bounties").tap();
+    await dialog.waitFor({state:"hidden"});
+    await checkDestination(page,label,url);
     await layout(page);
   }
 });
@@ -268,7 +289,7 @@ test("wrong network, SIWE, account switch and disconnect clear private state wit
     const [hex, from] = params;
     const signer = isAddressEqual(one.address,from) ? one : two;
     const message = hexToString(hex);
-    assert.ok(message.startsWith(new URL(origin).host + " wants you to sign in with your Ethereum account:\n" + signer.address));
+    assert.ok(message.startsWith(origin + " wants you to sign in with your Ethereum account:\n" + signer.address));
     return signer.signMessage({message});
   }, 56);
   await connect(page,"/reports");
@@ -276,7 +297,9 @@ test("wrong network, SIWE, account switch and disconnect clear private state wit
   await button(page,"Switch to BSC Testnet").click();
   await signIn(page);
   await page.getByText("No reports yet").waitFor();
-  await link(page,"Workspace").click();
+  const nav = page.getByRole("navigation",{name:"Main"});
+  await button(nav,"Projects").click();
+  await link(nav,"Workspace").click();
   await page.getByText("Researcher wallet",{exact:true}).waitFor();
   await link(page,"View my reports").click();
   await page.getByText("No reports yet").waitFor();

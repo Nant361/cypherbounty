@@ -70,7 +70,12 @@ test("idempotent upload, role isolation, rate limits and concurrent decisions in
     const [row] = await list(address,view);
     assert.equal(row.id,id);
     assert.equal(row.state,"Accepted");
-    assert.deepEqual(Object.keys(row).sort(),["author","awardId","created","id","state"]);
+    const fields = ["author","awardId","created","id","state"];
+    if (view === "rewards") {
+      assert.equal(row.consentDeadline,deadline);
+      fields.push("consentDeadline");
+    }
+    assert.deepEqual(Object.keys(row).sort(),fields.sort());
   }
   assert.equal((await list(unrelated.address,"rewards")).length,0);
 

@@ -125,6 +125,7 @@ export async function reports(wallet: Address, view: string | null, project = sa
   if (funding || view === "rewards") {
     const result = await db.query(
       `SELECT r.id, r.author, r.created_at as created, r.state, r.award_id AS "awardId", p.tx_hash AS "paymentHash"
+       ${funding ? "" : ', r.deadline::double precision AS "consentDeadline"'}
        FROM reports r LEFT JOIN program_receipts p ON p.vault=r.vault AND p.paid_award=r.award_id
        WHERE r.vault=$1 AND r.state IN ('Accepted','Remediated','Closed') AND ($2::text IS NULL OR r.author=$2)
        ORDER BY r.created_at DESC`, [vault, funding ? null : wallet]);

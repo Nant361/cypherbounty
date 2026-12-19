@@ -26,7 +26,7 @@ const steps = [
     label: "Budget check", title: "The request exceeds the budget",
     description: "The request fits under the public limit of " + token(trace.cap) + ". Zama compares it with the encrypted balance and the contract reserves zero.",
     facts: [["Requested", token(trace.requested)], ["Still available", token(trace.afterDecline)], ["Reservation", statuses[trace.declinedStatus]]],
-    note: "The public sees a declined reservation. The reason and figures shown here come from the test. The sponsor can revise the same award.",
+    note: "The public sees only the decline. The test retries with 1 token to show the same award can still be paid. The sponsor sets the revised amount.",
     action: "Reserve " + token(trace.reserved),
   },
   {

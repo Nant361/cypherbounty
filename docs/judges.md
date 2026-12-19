@@ -16,6 +16,24 @@ Follow the [local setup](../README.md#run-the-guided-demo). No login, test funds
 
 ![Local V2 replay showing a declined reservation and unchanged balance](images/v2-replay.png)
 
+## Try the boundary yourself
+
+Open the [privacy playground](http://127.0.0.1:3097/demo/playground). Each trial starts from the same 60 cUSDCMock balance. Reserving exactly 60 succeeds and leaves zero. Trying 70 fits the public limit but fails the private balance check. Trying 120 also exceeds the public limit. Both failures leave the same public status and preserve the balance. The sponsor can use the budget to understand the result. A public observer cannot read it.
+
+The four presets come from [Foundry tests](../contracts/test/ProgramEscrowV2.t.sol). Custom amounts run a six-decimal browser calculation. No encryption or wallet impersonation happens on this page. Run `npm run test:privacy` to check the [saved results](../packages/chain/privacy-v2.json) against fresh local executions. The access table always refers to the fixed 10-token case even when the interactive amount changes.
+
+![A declined request in the privacy playground and the results of 24 role checks](images/playground.png)
+
+The contract test verifies exact decrypted values and expects a specific permission error for each excluded wallet. The [message test](../scripts/privacy-v2.mjs) creates four disposable identities, checks the two intended recipients of each encrypted envelope, opens the signed report and attachment, and independently checks the suggested reward. It fails if an unrelated key can open either message. An outage cannot stand in for an access decision.
+
+## Follow one award through V2
+
+With the [full app prerequisites](../README.md#run-the-full-app), Foundry and Chrome installed, run `npm run web:assets`, `npm run web:db` and `npm run test:web:v2`. Leave port 3099 free and unset `CIPHERBOUNTY_DATABASE_URL`. The test uses a disposable database and a separate copy of the app.
+
+The [three browser sessions](../tests/web/v2-integration.test.mjs) exercise report encryption, review, a recommendation of 70, authorization, refusal, revision to 1, payout, opt-in earnings, remediation and joint publication. The small revision tests the same award through a successful claim. It does not represent a suggested fee or a rule that picks a lower amount for the sponsor.
+
+The browser's signed consent and award ID enter a single [V2 execution in Foundry](../contracts/test/BrowserAwardV2.t.sol). The [test adapter](../tests/web/v2-chain.mjs) advances the observed state only when the actor and calldata agree with the recorded contract step. It checks eight operations and joins the confirmed payout to the submitted report. The researcher also opens and hides the reservation, payout and opt-in earnings. Each read must match the wallet and encrypted handle from that step. This is local integration evidence. RPC transport, wallet submission, SDK responses and block confirmations are simulated. The public transactions below cover separate runs.
+
 ## Where the evidence comes from
 
 | Evidence | How to reproduce | What it establishes |
@@ -27,6 +45,8 @@ Follow the [local setup](../README.md#run-the-guided-demo). No login, test funds
 | [Sandbox V1](../packages/chain/deployments/bsc-web.json) | `npm run testnet:verify` and `npm run testnet:verify:web` | Checks the original payout and the subsequent live decline, revision and payout. These transactions belong to V1. |
 | [Lab V1](../packages/chain/deployments/bsc-lab.json) | `npm run testnet:verify:lab` | Verifies the browser-created program and its independent history. |
 | [Three-party workflow](../tests/web/disclosure.test.mjs) | `npm run test:web:disclosure` | Exercises encryption, feedback and publication consent with three local browser sessions, a temporary database and simulated contract state. |
+| [One V2 award](../tests/web/v2-integration.test.mjs) | `npm run test:web:v2` | Matches the three browser roles to the same Solidity execution through revision, payout and publication. |
+| [Timing results](benchmarks.md) | `npm run benchmark` | Measures contention and local recovery. The optional live run separately times SDK preparation and reads existing Relay blocks. |
 
 The [browser verifier](../apps/web/src/server/demo.ts) checks a fixed list of transaction hashes, chain ID, confirmation depth, block hashes, escrow addresses, operation, award references and outcomes. Missing RPC data stays unavailable. A different result is flagged as a mismatch. It does not obtain private balances or rerun decryption. The local V2 rejection is a reproducible simulation. No new V2 rejection was broadcast for this walkthrough.
 

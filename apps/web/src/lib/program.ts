@@ -67,7 +67,7 @@ export const accepted = (state: Review) => ["Accepted", "Remediated", "Closed"].
 export type Consent = { awardId: Hex; nonce: string; deadline: number; signature: Hex };
 export type Report = {
   id: string; author: Address; created: string; state: Review; authorKey?: KeyRecord;
-  ciphertext?: string; consent?: Consent; awardId: Hex; paymentHash?: Hex;
+  ciphertext?: string; consent?: Consent; consentDeadline?: number; awardId: Hex; paymentHash?: Hex;
   needsHandoff?: boolean; revision?: number;
 };
 export const keyStatement = (account: Address, fingerprint: string, vault = escrow.address) => [

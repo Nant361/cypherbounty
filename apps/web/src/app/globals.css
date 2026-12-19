@@ -4,6 +4,8 @@
   --edge:#e5e5e5; --solid:#dadada; --hover:#f2f2f2; --press:#eaeaea;
   --positive:#087439; --tint:#e5f9e9; --danger:#b42318; --ring:#0070f3;
   --width:1398px; --mono:"Geist Mono Variable",monospace;
+  --header-height:108px;
+  scroll-padding-top:var(--header-height);
 }
 :root[data-theme=dark] {
   color-scheme:dark;
@@ -36,7 +38,7 @@ main {flex:1;min-width:0}
 .container {width:min(calc(100% - 88px), var(--width));margin-inline:auto}
 .skip {position:absolute;top:-100px;background:var(--ink);color:var(--bg);padding:12px;z-index:20}
 .skip:focus {top:8px;left:8px}
-.row,.between,.actions,.network,.brand,.btn,.link,.icon,.address,.back,.meta,.zama,.price,.secure,.hint,.title-row,.item,.status {
+.row,.between,.btn,.link,.icon,.address,.back,.meta,.zama,.price,.secure,.hint,.title-row,.item,.status {
   display:flex;align-items:center;gap:9px;
 }
 .row,.between,.item {min-width:0}
@@ -53,26 +55,15 @@ main {flex:1;min-width:0}
 .wide {width:100%}
 .icon {width:36px;min-width:36px;min-height:36px;border-radius:7px}
 .icon svg {width:16px;height:16px}
-.site-head {border-bottom:1px solid var(--edge)}
-.nav-inner,.desktop-nav,footer {display:flex;align-items:center;justify-content:space-between}
-.nav-inner {min-height:70px;gap:30px}
-.desktop-nav {align-self:stretch;gap:clamp(15px,2.4vw,36px)}
-.desktop-nav a,.tabs button {position:relative;font-size:15px;line-height:20px;color:var(--sub);font-weight:475;display:flex;align-items:center;justify-content:center;min-height:46px;letter-spacing:-.1px}
-.desktop-nav a {height:100%;padding-inline:4px}
-.desktop-nav a[aria-current],.tabs [aria-pressed=true] {color:var(--ink);font-weight:620}
-.desktop-nav a:hover,.tabs button:hover {color:var(--ink);background:var(--paper)}
-.desktop-nav a[aria-current]::after,.tabs [aria-pressed=true]::after {
+footer {display:flex;align-items:center;justify-content:space-between}
+.tabs button {position:relative;font-size:15px;line-height:20px;color:var(--sub);font-weight:475;display:flex;align-items:center;justify-content:center;min-height:46px;letter-spacing:-.1px}
+.tabs [aria-pressed=true] {color:var(--ink);font-weight:620}
+.tabs button:hover {color:var(--ink);background:var(--paper)}
+.tabs [aria-pressed=true]::after {
   content:"";background:var(--ink);position:absolute;bottom:-1px;left:0;right:0;height:2px;
 }
-.brand {min-height:44px;font-weight:700;font-size:24px;letter-spacing:-1.07px;gap:5px}
-.brand:hover {opacity:.8}
-.brand img {margin-left:-7px}
-.brand img,.brand-mini {filter:brightness(0)}
-[data-theme=dark] .brand img,[data-theme=dark] .brand-mini {filter:brightness(0) invert(1)}
-.network {font-weight:550;font-size:14px;gap:7px}
-.actions {gap:26px}
-.menu-btn {display:none}
-.wallet-btn {min-width:148px}
+.brand-mini {filter:brightness(0)}
+[data-theme=dark] .brand-mini {filter:brightness(0) invert(1)}
 .back {margin:17px 0 19px 12px;font-size:15px;font-weight:450;color:var(--sub)}
 .banner {isolation:isolate;position:relative;border:1px solid var(--solid);border-radius:17px;overflow:hidden;display:flex;align-items:center;min-height:clamp(254px,20.2vw,300px)}
 .landscape {position:absolute;z-index:-1;right:0;width:94%;height:129%;top:-21%;pointer-events:none;mask-image:linear-gradient(to right,transparent 0%,black 35%)}
@@ -142,18 +133,8 @@ body:has(dialog[open]) {overflow:hidden}
 .dialog-body {padding:22px;display:flex;flex-direction:column;gap:18px}
 .dialog-body .address {flex-wrap:wrap}
 .address dialog {white-space:normal;text-align:left;font-weight:400}
-.mobile-nav {display:flex;flex-direction:column}
-.mobile-nav a {padding:12px;min-height:46px;border-radius:6px}
-.mobile-nav a:hover,.mobile-nav a[aria-current] {background:var(--hover)}
 @media (min-width:1340px) {
-  .nav-inner {min-height:80px}
-  .brand {font-size:28px;gap:8px}
-  .brand img {width:52px;height:52px;margin-left:0}
-  .desktop-nav {gap:40px}
-  .desktop-nav a,.back,.tabs button {font-size:18px}
-  .wallet-btn {font-size:16px;min-height:46px}
-  .network {font-size:16px;gap:10px}
-  .network svg {width:24px;height:24px}
+  .back,.tabs button {font-size:18px}
   .back {margin:26px 0 28px 20px}
   .banner {border-radius:21px}
   .landscape {width:89%;height:126%;top:-21%}
@@ -189,13 +170,11 @@ body:has(dialog[open]) {overflow:hidden}
   .container {width:calc(100% - 56px)}
   .intro {padding:30px}
   .intro p {max-width:380px;font-size:18px}
-  .actions {gap:14px}
-  .nav-inner {gap:18px}
   .columns {gap:28px}
   .intro .title-row {gap:12px}
 }
 @media (max-width:960px) {
-  .network {display:none}
+  :root {--header-height:66px}
   .banner {min-height:224px}
   .banner .landscape {width:860px;right:-30px;mask-image:linear-gradient(to left,black 33%,transparent 51%)}
   .intro p {max-width:340px;font-size:16px}
@@ -207,14 +186,9 @@ body:has(dialog[open]) {overflow:hidden}
   .tabs {gap:0;justify-content:space-between}
   .tabs button {font-size:14px;padding:0 8px}
   .tab-body p,.rules {font-size:15px}
-  .desktop-nav {gap:14px}
 }
 @media (max-width:800px) {
   .container {width:calc(100% - 40px)}
-  .desktop-nav {display:none}
-  .menu-btn {display:inline-flex}
-  .menu-btn svg {width:22px;height:22px}
-  .actions {gap:8px}
   .columns {display:flex;flex-direction:column;align-items:stretch;gap:23px;margin-top:22px}
   .summary {order:-1;margin-top:0;display:grid;grid-template-columns:1fr 1fr;column-gap:16px;align-items:center}
   .price {margin:6px 0}
@@ -228,9 +202,6 @@ body:has(dialog[open]) {overflow:hidden}
   .zama {padding-left:14px}
   .icon {min-width:44px;width:44px;min-height:44px}
   .tabs button,.link {min-width:44px}
-  .nav-inner {min-height:65px}
-  .brand {font-size:21px}
-  .brand img {width:39px;height:39px}
   .hint {font-size:14px}
   .page {margin-top:30px}
   .back {margin:6px 0}
@@ -258,9 +229,6 @@ body:has(dialog[open]) {overflow:hidden}
 }
 @media (max-width:550px) {
   .container {width:calc(100% - 32px)}
-  .wallet-btn {min-width:44px;padding:0 11px}
-  .wallet-btn span {display:none}
-  .brand {font-size:20px}
   .summary {display:block;padding:16px}
   .summary h2 {font-size:16px}
   .summary .btn {margin-top:12px}
@@ -283,9 +251,6 @@ body:has(dialog[open]) {overflow:hidden}
   .meta .zama {padding:0;border:none}
   .program-item {flex-wrap:wrap}
   .program-item .grow {min-width:135px}
-  .brand {font-size:18px}
-  .brand img {width:34px;height:34px}
-  .nav-inner {gap:8px}
 }
 @media (prefers-reduced-motion:reduce) {
   *,*::before,*::after {animation:none!important;transition:none!important;scroll-behavior:auto!important}
@@ -377,7 +342,7 @@ input[type=file] {overflow:hidden;text-overflow:ellipsis}
 .create-page .subtitle {max-width:660px}
 .create-grid label small {font-weight:400}
 .create-grid .create-config {padding-top:25px;margin-top:6px;border-top:1px solid var(--edge)}
-.create-aside {position:sticky;top:18px}
+.create-aside {position:sticky;top:calc(var(--header-height) + 18px)}
 .create-aside .empty {padding:0;background:none;border:none;text-align:left}
 .create-aside .empty h2 {font-size:17px}
 .create-aside .empty .btn {width:100%}

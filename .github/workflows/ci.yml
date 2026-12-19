@@ -42,12 +42,17 @@ jobs:
           export PATH="$(pg_config --bindir):$PATH"
           echo "$(pg_config --bindir)" >> "$GITHUB_PATH"
           npm run web:db
-      - name: Test access, workflows and chain projection
-        run: npm run test:web:db
+      - name: Test access, workflows and recovery
+        run: |
+          npm run test:web:db
+          npm run benchmark
       - name: Build production assets
         run: npm run web:build
       - name: Check private reviews and dual publication consent
-        run: npm run test:web:disclosure
+        run: |
+          npm run test:web:disclosure
+          npm run test:web:v2
+          npm run test:web:offline
       - name: Exercise the local API and browser with synthetic wallets
         run: |
           npm run web:start > "$RUNNER_TEMP/web.log" 2>&1 &
@@ -55,6 +60,7 @@ jobs:
           trap 'kill "$server" 2>/dev/null || true' EXIT
           curl --fail --retry 15 --retry-connrefused --retry-delay 1 --silent --output /dev/null http://127.0.0.1:3097/api/programs
           npm run test:web:smoke
+          npm run test:web:payment
           npm run test:web:guide
       - name: Stop the database
         if: always()

@@ -10,6 +10,7 @@ Run the [local setup](../README.md#run-the-full-app) with Forge, Solidity 0.8.30
 npm run test:recovery
 npm run test:web
 npm run test:web:db
+npm run benchmark
 ```
 
 | Failure | Expected recovery | Evidence |
@@ -20,7 +21,7 @@ npm run test:web:db
 | Database loss | Restore into a second temporary database, apply migrations and compare policy, key records, assignments, reports, review history, notes, disclosure, checkpoint and public events. Reopen a signed attachment as the replacement triager. Sessions and pending login challenges must be empty. | [Restore drill](../tests/web/recovery.mjs) and [assertions](../tests/web/lifecycle.test.mjs) |
 | RPC outage or inconsistent block | Show unavailability or mismatch, keep explorer links, and require three confirmations. Never infer payment from an EVM success flag alone. | [Receipt checks](../tests/web/receipts.test.mjs), [indexer](../tests/web/indexer.test.mjs) and [browser recovery](../tests/web/guide.test.mjs) |
 
-The local drill uses a synthetic archive in a temporary directory and removes it afterwards. It demonstrates logical recovery on one host. It does not measure production recovery time, restore an external backup or reconstruct missing user keys.
+The local drill uses a synthetic archive in a temporary directory and removes it afterwards. The [timing benchmark](benchmarks.md) separately measures 20 restores between two temporary PostgreSQL clusters on one host. It also covers a burst of 20 reserved claims, simulated RPC and relayer interruptions, and a separate read-only testnet mode. Production recovery time, external backups and missing user keys remain outside these checks.
 
 To test against public infrastructure without broadcasting transactions, run `npm run test:fork`, `npm run test:relayer` and `npm run testnet:verify:release`. The first uses a local fork with simulated FHEVM. The second obtains a new SDK proof and checks it on a fork. The last checks the existing Relay deployment and public history. If a node reports `missing trie node`, the fork requires a provider retaining the requested state. Retry on a fresh fork or override the endpoint for this command only.
 
@@ -34,7 +35,7 @@ FOUNDRY_RPC_ENDPOINTS='{ bnb_smart_chain_testnet = "https://bsc-testnet-rpc.publ
 
 1. Record the network, escrow address, transaction hash, opaque award reference and operation ID. Keep report content, signatures, secrets and decrypted values out of the incident log.
 2. If the wallet submitted a transaction, use **Check receipt**. Confirm its block is canonical, read `pendingId`, `pendingOperation`, `pendingAward` and `statusOf`. Check whether another caller has already finalized it.
-3. For an unchanged pending operation, use **Finalize** on that same ID when the relayer returns. A proof timeout is insufficient reason to send a second transfer. If the ID changed, refresh the view before any further action.
+3. The app checks the public proof automatically for the pending operation. When ready, use **Finalize** on the same ID and confirm in the wallet. The timer starts when this tab observes the operation. The Relay comparison comes from one recorded award. A proof timeout is insufficient reason to send a second transfer. If the ID changed, refresh the view before any further action.
 4. Check the final event and state. `NeedsRevision` permits a new amount on the same award. `Reserved` permits the recipient to claim. `Reconcile` on V2 means only the shortfall is due. `Paid` ends the claim. `Retry saving link` only saves the transaction pointer.
 5. If the proof service remains unavailable, report the affected program as delayed and escalate to the operator. One pending fund operation blocks other fund operations in that escrow. There is no privileged proof bypass or safe forced settlement. Separate programs have separate pending slots.
 

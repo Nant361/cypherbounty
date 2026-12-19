@@ -4,12 +4,15 @@ import Link from "next/link";
 import { useRef, useState } from "react";
 import { ArrowRight, ArrowUpRight, CodeXml, Laptop, LockKeyhole, Plus, RefreshCw, ShieldCheck } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
+import { parseAmount } from "@chain/src/input";
 import { days, explorer, programApi, programPath, sandbox, short, type Activity, type Program, type Project } from "@/lib/program";
 import { useCatalog, useProgram, useProject } from "@/lib/use-program";
 import type { Publication } from "@/lib/correspondence";
 import { api } from "@/lib/api";
 import { useIdentity } from "./wallet";
 import { Back, CopyAddress, Empty, Retry, USDC } from "./common";
+import { ExampleCatalog } from "./example-catalog";
+import catalog from "./catalog.module.css";
 
 function Phase({ program }: { program?: Program }) {
   return program ? <span className={"status" + (program.phase === "Open" ? " positive" : "")}>
@@ -212,27 +215,40 @@ function ProgramItem({ project }: { project: Project }) {
   const role = current.owner === account ? "Sponsor" : current.triager === account ? "Triager" :
     account && current.nominee === account ? "Nominee" : null;
   return <li>
-    <Link className="item program-item" href={programPath(project)}>
+    <Link className={"item program-item " + catalog.row} href={programPath(project)}>
       <span className="grow"><strong>{project.title}</strong>
-        <small>{role && role + " · "}<code>{short(project.address)}</code> · Up to {project.cap} cUSDC</small></span>
-      {!error && <Phase program={data}/>}<ArrowRight size={18}/>
+        <small><code>{short(project.address)}</code> · V{project.version ?? 1}{role && " · " + role}</small></span>
+      <span className={catalog.terms}>
+        <span className={catalog.reward}><span className={catalog.prefix}>Up to </span>{project.cap} cUSDC</span>
+        {error ? <span className="muted">Unavailable</span> : <Phase program={data}/>}
+      </span>
+      <ArrowRight size={18} aria-hidden/>
     </Link>
     {error && <Retry retry={refetch}/>}
   </li>;
 }
 
-// Only mounted cards poll the chain. Search still covers every registered program.
+// Only visible rows poll the chain. Filtering and sorting use the full registry.
 const pageSize = 8;
 export function Catalog() {
   const { account } = useIdentity();
-  const { data, error, refetch } = useCatalog();
+  const { data, error, refetch, isFetching } = useCatalog();
   const [query, setQuery] = useState("");
   const [mine, setMine] = useState(false);
+  const [version, setVersion] = useState("");
+  const [sort, setSort] = useState("registry");
   const [page, setPage] = useState(0);
   const list = useRef<HTMLUListElement>(null);
+  if (error) return <ExampleCatalog retry={refetch} busy={isFetching}/>;
+  const keyword = query.trim().toLowerCase();
   const results = (data ?? []).filter(p =>
+    (!version || String(p.version ?? 1) === version) &&
     (!mine || p.owner === account || p.triager === account || p.nominee === account) &&
-    [p.title, p.address, ...p.scope].some(s => s.toLowerCase().includes(query.trim().toLowerCase())));
+    [p.title, p.address, ...p.scope].some(s => s.toLowerCase().includes(keyword)));
+  if (sort === "reward") results.sort((a,b) => {
+    const left = parseAmount(a.cap), right = parseAmount(b.cap);
+    return left > right ? -1 : left < right ? 1 : 0;
+  });
   const pages = Math.ceil(results.length / pageSize);
   const index = Math.max(0, Math.min(page, pages - 1));
   const start = index * pageSize;
@@ -240,30 +256,51 @@ export function Catalog() {
     setPage(next);
     requestAnimationFrame(() => list.current?.querySelector("a")?.focus());
   }
-  return <div className="page narrow stack">
+  function clear() {
+    setPage(0);
+    setMine(false);
+    setQuery("");
+    setVersion("");
+    setSort("registry");
+  }
+  return <div className="page stack">
     <div className="between"><h1>Programs</h1>
-      <Link className="btn" href="/programs/new"><Plus size={17}/>Create program</Link>
+      {data && <Link className="btn" href="/programs/new"><Plus size={17}/>Create program</Link>}
     </div>
-    <p>Choose a BSC Testnet program to view its scope, rules and reward limit.</p>
-    <div className="program-switch">
+    <p>Compare reward limits on BSC Testnet. Open a program to check its scope and rules.</p>
+    <div className={catalog.filters}>
       <label>Find a program<input type="search" placeholder="Name, escrow address or scope"
         value={query} onChange={event => { setPage(0); setQuery(event.target.value); }}/></label>
+      <label>Version<select value={version} onChange={event => { setPage(0); setVersion(event.target.value); }}>
+        <option value="">All</option><option value="1">V1</option><option value="2">V2</option>
+      </select></label>
+      <label>Sort by<select value={sort} onChange={event => { setPage(0); setSort(event.target.value); }}>
+        <option value="registry">Registry order</option><option value="reward">Highest reward</option>
+      </select></label>
+    </div>
+    <div className={"between " + catalog.summary}>
+      <div className="row">
+        <p role="status">{data ? results.length + (results.length === 1 ? " program" : " programs") : "Loading programs…"}</p>
+        {(query || version || mine || sort !== "registry") && <button className="link" onClick={clear}>Clear filters</button>}
+      </div>
       {account && <button className="btn secondary" aria-pressed={mine} onClick={() => { setPage(0); setMine(!mine); }}>
         {mine ? "Show all programs" : "My programs"}</button>}
     </div>
-    {error && <Retry retry={refetch} text="Could not load the program list."/>}
-    {!data && !error && <p role="status">Loading programs…</p>}
     {data && (results.length ? <>
-      <ul ref={list} className="items catalog">
-        {results.slice(start, start + pageSize).map(p => <ProgramItem key={p.address} project={p}/>)}
-      </ul>
+      <div className={"items catalog " + catalog.directory}>
+        <div className={catalog.columns} aria-hidden>
+          <span>Program</span><span>Maximum reward</span><span>Status</span>
+        </div>
+        <ul ref={list} className={catalog.list}>
+          {results.slice(start, start + pageSize).map(p => <ProgramItem key={p.address} project={p}/>)}
+        </ul>
+      </div>
       {pages > 1 && <nav className="between" aria-label="Program pages">
         <button className="btn secondary" disabled={!index} onClick={() => changePage(index - 1)}>Previous</button>
         <span role="status">{index + 1} of {pages}</span>
         <button className="btn secondary" disabled={index + 1 === pages} onClick={() => changePage(index + 1)}>Next</button>
       </nav>}
-    </> : <Empty title="No matching programs" action={<button className="btn secondary"
-      onClick={() => {setPage(0);setMine(false);setQuery("");}}>Clear filters</button>}>
-      {mine ? "This wallet has no matching sponsor or triager assignments." : "Try a different program name or address."}</Empty>)}
+    </> : <Empty title="No matching programs">
+      {mine ? "This wallet has no matching sponsor or triager assignments." : "Try another name, escrow address, scope or version."}</Empty>)}
   </div>;
 }

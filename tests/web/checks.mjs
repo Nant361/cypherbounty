@@ -53,11 +53,11 @@ export async function accessible(page) {
   assert.deepEqual(failures, []);
 }
 
-export async function screenshot(page, name) {
+export async function screenshot(page, name, { fullPage = true } = {}) {
   if (!process.env.CB_SCREENSHOTS) return;
   await page.evaluate(async () => {
     window.scrollTo({ top: 0, behavior: "instant" });
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   });
-  await page.screenshot({ path: join(process.env.CB_SCREENSHOTS, name + ".png"), fullPage: true, animations: "disabled" });
+  await page.screenshot({ path: join(process.env.CB_SCREENSHOTS, name + ".png"), fullPage, animations: "disabled" });
 }

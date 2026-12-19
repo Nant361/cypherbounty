@@ -10,6 +10,7 @@ import { errorLabel } from "@/lib/api";
 import { withZama } from "@/lib/transactions";
 import { accepted as isAccepted, escrowAt, explorer, programPath, reviewOpen, sandbox, short, type Report } from "@/lib/program";
 import { Reputation } from "./escrow-tools";
+import { PaymentProgress } from "./payment-progress";
 import { ProgramSwitcher } from "./program-switcher";
 import { Empty, Retry, USDC } from "./common";
 import { useReports } from "./reports";
@@ -37,7 +38,7 @@ function Reserve({ id }: { id: Hex }) {
   const { run, busy, program, session } = useActions();
   const [value, setValue] = useState("");
   const valid = validAmount(value, program.cap);
-  if (!reviewOpen(program)) return <p>The reservation window has ended.</p>;
+  if (!reviewOpen(program)) return null;
   return <form className="stack" onSubmit={async event => {
     event.preventDefault();
     if (!valid || busy) return;
@@ -62,6 +63,8 @@ function RewardItem({ id, researcher, sponsor, report }: {
   if (award.error) return <Retry retry={award.refetch} text={errorLabel(award.error)} />;
   if (!award.data) return <p role="status">Checking reward {short(id)}…</p>;
   const { state } = award.data;
+  const renew = !sponsor && state === "Awaiting authorization" && reviewOpen(program) &&
+    report?.consentDeadline !== undefined && report.consentDeadline <= program.timestamp;
   const retry = state === "Reconcile" && session.project.version === 2;
   const proof = report?.paymentHash ??
     payouts.find(entry => entry.vault === escrow.address && entry.awardId === id)?.transactions.finalizeClaim;
@@ -70,11 +73,10 @@ function RewardItem({ id, researcher, sponsor, report }: {
       id === browserDemo.awardId ? "Browser payout" : "Sandbox payout"}</h3>
       <span className={"status" + (state === "Paid" || state === "Reserved" ? " positive" : "")}>{state}</span></div>
     <span className="subtle">Reward <code>{short(id)}</code> · Recipient <code>{short(researcher)}</code></span>
-    {state === "Awaiting authorization" && <p>The triager needs to authorize the recipient onchain.</p>}
-    {state === "Eligible" && !sponsor && <p>The sponsor can now reserve an amount for this wallet.</p>}
-    {state === "Needs revision" && <p>The amount did not pass the budget check. No funds were reserved.</p>}
+    <PaymentProgress award={award.data} program={program} project={session.project}
+      role={sponsor ? "sponsor" : "researcher"} expired={renew}/>
+    {renew && <Link className="link" href={programPath(session.project,"reports")}>Renew consent in My reports</Link>}
     {sponsor && ["Eligible","Needs revision"].includes(state) && <Reserve id={id}/>}
-    {retry && <p>Partial payment confirmed. A new claim transfers only the unpaid remainder.</p>}
     {(state === "Reserved" || retry) && <>
       <Reveal id={id} kind="awardAmount" label="Reserved reward"/>
       {!sponsor && <button className="btn" disabled={busy || !!program.pending}
@@ -82,7 +84,6 @@ function RewardItem({ id, researcher, sponsor, report }: {
           to: escrow.address, data: encodeFunctionData({ abi: escrow.abi, functionName: "claim", args: [id] }),
         }))}>{retry ? "Claim remaining reward" : "Claim reward"}</button>}
     </>}
-    {state === "Reconcile" && !retry && <p role="alert">Partial payment. Contact the program sponsor before taking further action.</p>}
     {(state === "Paid" || state === "Reconcile") && <Reveal id={id} kind="awardTransferred" label="Transferred reward"/>}
     {state === "Paid" && proof && <a className="link proof" target="_blank" rel="noreferrer"
       href={explorer + "/tx/" + proof}>View payment on BscScan <ArrowUpRight size={16}/></a>}

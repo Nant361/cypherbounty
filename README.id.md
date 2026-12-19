@@ -12,11 +12,15 @@ CipherBounty memisahkan isi laporan bug dari pembayaran reward. Researcher menge
 
 Untuk melihat [beranda](http://127.0.0.1:3097/) dan [guided demo](http://127.0.0.1:3097/demo), cukup jalankan instalasi npm, `npm run web:build` dan `npm run web:start`. Kedua halaman ini bisa dibuka tanpa wallet maupun PostgreSQL. Pilih peran untuk membandingkan akses, lalu coba reservasi 70 saat saldo tersisa 60. Simulasi kontrak V2 menolak permintaan awal dan membayar revisi 1. Tombol **Verify receipts** memeriksa tujuh transaksi publik yang terpisah di Relay V2 dan Sandbox V1.
 
+Di [Privacy playground](http://127.0.0.1:3097/demo/playground), bandingkan hasil untuk 60 dan 60.000001. Empat tombol nominal memakai hasil pengujian kontrak lokal. Nominal lain dihitung di browser dengan presisi enam desimal. Ganti peran untuk melihat apa yang boleh dibaca tiap pihak. Tabel di bawahnya menampilkan hasil uji dekripsi terpisah.
+
+Pilih **Resources → Guided demo** untuk mengikuti simulasi atau **Explore bounties** untuk melihat daftar program. Saat registry tidak tersedia, katalog tetap menampilkan aturan, scope, dan tautan pembayaran Sandbox, Lab, dan Relay dari salinan data publik. Untuk membandingkan batas reward, menyaring versi escrow dan mengirim laporan, jalankan aplikasi lengkap lalu pilih **Retry registry**.
+
 Untuk aplikasi lengkap, siapkan Node.js 22.13+ seri 22 atau 24+, npm dan PostgreSQL lokal. Pastikan `initdb`, `pg_ctl`, `pg_dump` dan `pg_restore` tersedia di PATH. Jalankan sebagai pengguna biasa di macOS atau Linux.
 
 ```sh
-git clone https://github.com/Nant361/CipherBounty.git
-cd CipherBounty
+git clone https://github.com/zakyirsyaad/cypherbounty.git
+cd cypherbounty
 npm ci --ignore-scripts --no-audit --no-fund
 npm run web:db
 npm run web:seed:lab
@@ -59,6 +63,11 @@ Pasang [Foundry](https://getfoundry.sh/introduction/installation/) dan Chrome un
 | --- | --- |
 | `npm test` | Kontrak lokal, format, SDK, tipe, ABI dan bytecode |
 | `npm run demo:v2` | Mencocokkan hasil simulasi kontrak dengan angka dan status pada guided demo |
+| `npm run test:privacy` | Empat reservasi V2 dan 24 pemeriksaan akses FHEVM serta OpenPGP dengan kunci sementara |
+| `npm run test:web:v2` | Satu award V2 dari persetujuan researcher hingga publikasi ringkasan bersama. Perlu PostgreSQL lokal, Forge, aset web dan port 3099. |
+| `npm run test:web:offline` | Katalog saat PostgreSQL tidak tersedia, memakai build produksi dan port 3102 |
+| `npm run test:web:payment` | Progres, persetujuan, penanganan proof yang terlambat dan pemulihan di port 3097 |
+| `npm run benchmark` | Pengukuran klaim lokal, gangguan layanan simulasi dan pemulihan PostgreSQL. [Hasil benchmark](docs/benchmarks.md) juga mencakup uji input proof melalui SDK. |
 | `npm run test:web:guide` | Navigasi demo, perbandingan akses, keyboard, layout dan penanganan RPC. Tambahkan `CB_VERIFY_LIVE=1` untuk memeriksa receipt langsung. |
 | `npm run test:recovery` | Pemulihan PostgreSQL sementara, gangguan relayer dan finalisasi klaim yang tertunda |
 | `npm run web:types && npm run web:lint` | Tipe dan lint frontend serta API |

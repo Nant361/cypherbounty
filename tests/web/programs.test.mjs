@@ -62,7 +62,8 @@ test("catalog only reads eight statuses at a time and still searches all program
   const page = await open(t);
   const projects = Array.from({length:17},(_,i)=>({
     ...sandbox, ...policy, title:i===0 ? "W".repeat(72) : "Project "+(i+1),
-    cap:"18446744073709.551615",scope:["Form "+i],address:getContractAddress({from:account,nonce:BigInt(i)}),
+    version:i%2 ? undefined : 2, cap:i===0 ? "18446744073709.551614" : i===16 ? "18446744073709.551615" : String(i),
+    scope:["Form "+i],address:getContractAddress({from:account,nonce:BigInt(i)}),
   }));
   const requested = new Set();
   await page.route(origin+"/api/programs",r=>r.fulfill({json:projects}));
@@ -90,6 +91,37 @@ test("catalog only reads eight statuses at a time and still searches all program
   assert.equal(await button(page,"Next").count(),0);
   await search.fill("");
   await page.getByText("1 of 3",{exact:true}).waitFor();
+  const version = page.getByRole("combobox",{name:"Version"});
+  const sort = page.getByRole("combobox",{name:"Sort by"});
+  const titles = page.locator(".program-item strong");
+  await button(page,"Next").click();
+  await sort.selectOption("reward");
+  await page.getByText("1 of 3",{exact:true}).waitFor();
+  // The two largest limits differ by one token base unit, below Number precision.
+  assert.deepEqual((await titles.allTextContents()).slice(0,4),["Project 17",projects[0].title,"Project 16","Project 15"]);
+  await page.getByText("17 programs",{exact:true}).waitFor();
+  await layout(page);
+  await button(page,"Dark mode").click();
+  for (const width of [320,390,700,701,1280]) {
+    await page.setViewportSize({width,height:860});
+    await layout(page);
+    if (width===320 || width===1280) await accessible(page);
+  }
+  await version.selectOption("1");
+  await page.getByText("8 programs",{exact:true}).waitFor();
+  assert.equal(await titles.first().textContent(),"Project 16");
+  assert.equal(await button(page,"Next").count(),0);
+  await search.fill("Form 16");
+  await page.getByText("No matching programs",{exact:true}).waitFor();
+  await version.selectOption("2");
+  await page.getByText("1 program",{exact:true}).waitFor();
+  assert.deepEqual(await titles.allTextContents(),["Project 17"]);
+  await button(page,"Clear filters").click();
+  assert.equal(await search.inputValue(),"");
+  assert.equal(await version.inputValue(),"");
+  assert.equal(await sort.inputValue(),"registry");
+  assert.equal(await titles.first().textContent(),projects[0].title);
+  assert.ok(await button(page,"Previous").isDisabled());
 });
 
 test("guest drafts survive a refresh and unknown vault URLs do not open the sandbox",async t=>{

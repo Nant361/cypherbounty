@@ -35,6 +35,7 @@ export function RolePreview() {
         </button>)}
       </div>
       <p aria-live="polite" className={styles.reason}>{roles[role]}</p>
+      <div><Link href="/demo/playground#access" className="link">Inspect decryption tests</Link></div>
       <Link href="/demo#receipts" className="link">Check testnet receipts <ArrowUpRight size={16} aria-hidden/></Link>
     </div>
     <div className={styles.receipt}>

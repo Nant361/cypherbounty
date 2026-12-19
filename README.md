@@ -24,16 +24,19 @@ Test amounts are deliberately disclosed by the demo participants. Public receipt
 Use Node.js 22.13+ on the 22.x line or Node.js 24+, and npm. The overview and guided replay require no database, seed data, secrets or RPC connection. The optional **Verify receipts** button reads public BSC Testnet RPCs.
 
 ```sh
-git clone https://github.com/Nant361/CipherBounty.git
-cd CipherBounty
+git clone https://github.com/zakyirsyaad/cypherbounty.git
+cd cypherbounty
 npm ci --ignore-scripts --no-audit --no-fund
 npm run web:build
 npm run web:start
 ```
 
 1. Open [the overview](http://127.0.0.1:3097/) and compare Public, Sponsor, Triager and Researcher access to one sample payout.
-2. Follow [the guided demo](http://127.0.0.1:3097/demo) from funding through a declined reservation, a revision and payment.
-3. Open [testnet receipts](http://127.0.0.1:3097/demo#receipts) and choose **Verify receipts**. Each row links to BscScan even if an RPC is unavailable.
+2. Choose **Resources → [Guided demo](http://127.0.0.1:3097/demo)** to follow funding, a declined reservation, a revision and payment.
+3. Try [the privacy playground](http://127.0.0.1:3097/demo/playground). Compare 60 with 60.000001, then switch between the sponsor and an unrelated wallet. The four presets replay V2 tests. Other amounts use the same arithmetic in the browser. The table below shows separate local decryption tests.
+4. Open [testnet receipts](http://127.0.0.1:3097/demo#receipts) and choose **Verify receipts**. Each row links to BscScan even if an RPC is unavailable.
+
+Choose **Explore bounties** to see the program directory. If the registry is unavailable, it shows read-only snapshots of Sandbox, Lab and Relay. Search the saved scope, inspect the rules and open a payout on BscScan. Start the full app to compare reward limits, filter by escrow version or submit a report.
 
 ![CipherBounty overview and the public view of a sample Relay payout](docs/images/overview.png)
 
@@ -60,6 +63,11 @@ Install [Foundry](https://getfoundry.sh/introduction/installation/) with Forge 1
 | --- | --- |
 | `npm test` | Solidity, formatting, ABI and bytecode parity, FHEVM simulation, V2 replay consistency, TypeScript SDK |
 | `npm run demo:v2` | Run only the contract replay and compare its output with the walkthrough |
+| `npm run test:privacy` | Compare four reservations and 24 role checks against the playground. Uses Foundry FHEVM and disposable OpenPGP keys. |
+| `npm run test:web:v2` | One V2 award from browser consent to a jointly published summary. Requires the private PostgreSQL cluster, Foundry, web assets and free port 3099. |
+| `npm run test:web:offline` | Check the catalog without PostgreSQL on port 3102 after a production build |
+| `npm run test:web:payment` | Exercise pending proofs, resume, consent and payment status with browser fixtures on port 3097 |
+| `npm run benchmark` | Measure local V2 contention, simulated service recovery and temporary database restores. See [timing results](docs/benchmarks.md) for the optional live input-proof run. |
 | `npm run web:types && npm run web:lint && npm run test:web` | Type checks, lint, encryption envelopes, program deployment and public receipt validation |
 | `npm run test:web:guide` | Browser replay, role views, responsive layouts, accessibility and RPC failure states on port 3097 |
 | `CB_VERIFY_LIVE=1 npm run test:web:guide` | Also check all seven public receipts over RPC |
