@@ -1,6 +1,7 @@
 node_modules/
-contracts/out/
-contracts/cache/
+/backend/node_modules
+backend/contracts/out/
+backend/contracts/cache/
 broadcast/
 .env
 .env.*
@@ -13,10 +14,10 @@ dist/
 *.tsbuildinfo
 playwright-report/
 test-results/
-apps/web/public/fhe-worker.js
+frontend/public/fhe-worker.js
 
-apps/web/next-env.d.ts
-apps/v2-test-*/
+frontend/next-env.d.ts
+/v2-test-*/
 
 # Local secrets, exports and inspection artifacts must stay out of public commits.
 *.asc

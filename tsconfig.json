@@ -10,5 +10,5 @@
     "types": ["node"],
     "lib": ["ES2023", "DOM", "DOM.Iterable"]
   },
-  "include": ["packages/chain/**/*.ts", "scripts/**/*.ts"]
+  "include": ["backend/packages/chain/**/*.ts", "backend/scripts/**/*.ts"]
 }

@@ -7,8 +7,8 @@ id = "generic-api-key"
 description = "Public cUSDCMock contract address on BSC Testnet (chain 97)"
 condition = "AND"
 paths = [
-  '''^packages/chain/deployments/bsc-(lab|testnet|release)\.json$''',
-  '''^scripts/bsc-demo\.ts$''',
+  '''^(backend/)?packages/chain/deployments/bsc-(lab|testnet|release)\.json$''',
+  '''^(backend/)?scripts/bsc-demo\.ts$''',
 ]
 regexTarget = "secret"
 regexes = ['''^0xbD875FBC6048461f703691793049Da082CeF9e78$''']
