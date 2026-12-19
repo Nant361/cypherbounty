@@ -10,12 +10,13 @@ import { signConsent } from "@/lib/consent";
 import { accepted as isAccepted, escrowAt, programApi, programPath, reviewOpen, short, type Report, type Review } from "@shared/program";
 import { downloadEvidence } from "@/lib/evidence";
 import { useProgram, useProject } from "@/lib/use-program";
-import { useReports } from "@/lib/use-reports";
+import { useLinkedReport, useReports } from "@/lib/use-reports";
 import { ProgramSwitcher } from "./program-switcher";
 import type { Content } from "@/lib/seal";
 import { Dialog, Retry, Empty } from "./common";
 import { intake, IntakeGate } from "./intake";
 import { KeyGate } from "./report-key";
+import { DraftResume, useSavedDraft } from "./draft-resume";
 import { PaymentProgress, RewardTerms } from "./payment-progress";
 import { Handoff, ReviewDetails } from "./review";
 import { AuthGate, type Session } from "./wallet";
@@ -82,15 +83,27 @@ function ConsentHint({ report }: { report: Report }) {
   return <small className="action-hint">Needs action · Renew consent</small>;
 }
 
-function ReportRow({ report, secret, session, inbox, checkedAt, canRenew }: {
-  report: Report; secret: PrivateKey; session: Session; inbox: boolean; checkedAt: number; canRenew: boolean;
+function EndedReward({ report }: { report: Report }) {
+  const award = useAward(report.awardId,report.author);
+  if (award.error || !award.data) return <p>Check Rewards for any existing reservation.</p>;
+  return ["Awaiting authorization","Eligible","Needs revision"].includes(award.data.state) ?
+    <p>The reservation window has ended. This report was accepted without a reward.</p> :
+    <p>Reward status · {award.data.state}</p>;
+}
+
+function ReportRow({ report, secret, session, inbox, checkedAt, linked }: {
+  report: Report; secret: PrivateKey; session: Session; inbox: boolean; checkedAt: number; linked:boolean;
 }) {
+  const program = useProgram();
+  const verified = !!program.data && !program.error;
+  const canRenew = verified && reviewOpen(program.data!);
+  const deadline = program.data?.phase === "Intake closed" ?
+    new Date(program.data.refundAfter * 1000).toLocaleString("en-GB",{timeZoneName:"short"}) : undefined;
   const trigger = useRef<HTMLButtonElement>(null);
-  const [pendingRead,setPendingRead] = useState(() =>
-    !inbox && typeof window !== "undefined" && window.location.hash === "#report-" + report.id ? report : undefined);
+  const [pendingRead,setPendingRead] = useState(linked ? report : undefined);
   const focusLinkedReport = useRef(!!pendingRead);
   const [clear,setClear] = useState<Content>();
-  const [decision,setDecision] = useState<{ state: keyof typeof decisions; revision?: number }>();
+  const [decision,setDecision] = useState<{ state: keyof typeof decisions; revision?: number; withoutReward?: boolean }>();
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState("");
   const cache = useQueryClient();
@@ -129,12 +142,25 @@ function ReportRow({ report, secret, session, inbox, checkedAt, canRenew }: {
   }
   function decide(state: Review, revision = report.revision) {
     setDecision(undefined);
-    return act(() => change("decision", { state, revision }));
+    return act(async () => {
+      if (state !== "Accepted") return change("decision", { state, revision });
+      const latest = await program.refetch();
+      if (!latest.data || latest.error || reviewOpen(latest.data) === !!decision?.withoutReward) {
+        setError("The reservation window changed or could not be verified. Review the terms again.");
+        return;
+      }
+      try { await change("decision", { state, revision, withoutReward: !!decision?.withoutReward }); }
+      catch (err) { void program.refetch(); throw err; }
+    });
   }
   const reference = "Report " + report.id.slice(0,8);
   const expired = !inbox && !["Rejected","Duplicate"].includes(report.state) &&
     report.consent && report.consent.deadline * 1000 <= checkedAt;
-  const confirmation = decision && decisions[decision.state];
+  const confirmation = decision && (decision.state === "Accepted" && decision.withoutReward ? {
+    title:"Accept without a reward?", action:"Confirm without reward",
+    detail:"The reservation window has ended. This decision records the finding only. No reward can be authorized or reserved.",
+  } : decisions[decision.state]);
+  const changed = decision?.state === "Accepted" && (!verified || canRenew === decision.withoutReward);
   return <li id={"report-" + report.id}>
     <button className="item" ref={trigger} aria-expanded={!!clear} disabled={busy || !!pendingRead} onClick={() => {
       setError("");
@@ -162,29 +188,37 @@ function ReportRow({ report, secret, session, inbox, checkedAt, canRenew }: {
       {inbox && report.state === "Submitted" &&
         <button className="btn" disabled={busy} onClick={() => decide("In review")}>Start review</button>}
       {inbox && report.state === "In review" && <>
-        <p>Accepting a report allows you to authorize the researcher’s wallet. Only the sponsor can reserve funds.</p>
+        {!verified ? <Retry retry={program.refetch} text="Check the reservation window before accepting."/> :
+          <p>{canRenew ? "Only the sponsor can reserve funds after you authorize the researcher’s wallet." :
+            "The reservation window has ended. You can record acceptance without a reward."}
+            {deadline && " Reservation deadline · " + deadline}</p>}
         <div className="row">
-          <button className="btn" disabled={busy} onClick={() => setDecision({state:"Accepted",revision:report.revision})}>Accept report</button>
+          <button className="btn" disabled={busy || !verified} onClick={() => setDecision({
+            state:"Accepted",revision:report.revision,withoutReward:!canRenew,
+          })}>{verified && !canRenew ? "Accept without reward" : "Accept report"}</button>
           <button className="btn secondary" disabled={busy} onClick={() => setDecision({state:"Duplicate",revision:report.revision})}>Mark duplicate</button>
           <button className="btn secondary" disabled={busy} onClick={() => setDecision({state:"Rejected",revision:report.revision})}>Reject</button>
         </div>
         {decision && confirmation && <Dialog title={confirmation.title} close={() => setDecision(undefined)}>
           <div className="stack-tight"><small>{project.title} · {reference}</small><strong>{clear.title}</strong></div>
-          <p>{confirmation.detail} This decision is final.</p>
+          {changed ? <p role="alert">The reservation window changed. Cancel and review the updated terms.</p> :
+            <p>{confirmation.detail} This decision is final.</p>}
+          {decision.state === "Accepted" && deadline && <small>Reservation deadline · {deadline}</small>}
           <div className="row">
             <button className="btn secondary" data-initial-focus onClick={() => setDecision(undefined)}>Cancel</button>
-            <button className={decision.state === "Accepted" ? "btn" : "btn danger"} disabled={busy}
+            <button className={decision.state === "Accepted" ? "btn" : "btn danger"} disabled={busy || changed}
               onClick={() => decide(decision.state, decision.revision)}>{confirmation.action}</button>
           </div>
         </Dialog>}
       </>}
       {inbox && isAccepted(report.state) && <Authorization report={report}/>}
-      {expired &&
+      {!inbox && isAccepted(report.state) && verified && !canRenew && <EndedReward report={report}/>}
+      {expired && (!isAccepted(report.state) || canRenew) &&
         <Renewal report={report} busy={busy} renew={() => act(async () =>
           change("consent", await signConsent(session, report.awardId)))}/>}
       {!inbox && isAccepted(report.state) &&
         <Link className="btn secondary" href={programPath(project, "rewards") + "#report-" + report.id}>Check rewards</Link>}
-      <ReviewDetails session={session} report={report} secret={secret} inbox={inbox}/>
+      <ReviewDetails session={session} report={report} secret={secret} inbox={inbox} canRecommend={canRenew}/>
     </div>}
     {error && <p className="feedback" role="alert">{error}</p>}
   </li>;
@@ -192,6 +226,8 @@ function ReportRow({ report, secret, session, inbox, checkedAt, canRenew }: {
 
 export function ReportList({ session, inbox = false }: { session: Session; inbox?: boolean }) {
   const reports = useReports(session, inbox ? "inbox" : "mine");
+  const linked = useLinkedReport(session.project,"reports");
+  const saved = useSavedDraft(session.project.address,session.account);
   const program = useProgram();
   const cache = useQueryClient();
   const [checking,setChecking] = useState(false);
@@ -207,6 +243,7 @@ export function ReportList({ session, inbox = false }: { session: Session; inbox
   if (reports.error) return <Retry retry={reports.refetch} text={errorLabel(reports.error)}/>;
   if (!reports.data) return <p role="status">Loading encrypted reports…</p>;
   const blocked = program.data && intake(program.data, project);
+  if (!inbox && !reports.data.length && saved !== null) return <p>No submitted reports in {project.title} yet.</p>;
   if (!inbox && !reports.data.length) return <IntakeGate><Empty title="No reports yet"
     action={<Link className="btn" href={programPath(project, "submit")}>Submit report</Link>}>
     This wallet has no reports in {project.title}. You can switch programs above.
@@ -216,8 +253,9 @@ export function ReportList({ session, inbox = false }: { session: Session; inbox
       <button className="link" onClick={refresh} disabled={checking || reports.isFetching}><RefreshCw size={15}/>Refresh</button>
     </div>
     {reports.data.length ? <ul className="items reports">{reports.data.map(report =>
-      <ReportRow key={report.id} secret={secret} session={session} report={report}
-        inbox={inbox} checkedAt={reports.dataUpdatedAt} canRenew={!!program.data && !program.error && reviewOpen(program.data)} />)}</ul> :
+      <ReportRow key={report.id + (report.id === linked ? "-linked" : "")} linked={!inbox && report.id === linked}
+        secret={secret} session={session} report={report}
+        inbox={inbox} checkedAt={reports.dataUpdatedAt} />)}</ul> :
       <Empty title={blocked?.label ?? "No reports yet"}>
         {blocked?.message ?? "New reports for " + project.title + " will appear here."}
         {(project.triagerEpoch ?? 1) > 1 && " Earlier reports appear only after their authors share them with you."}
@@ -226,20 +264,23 @@ export function ReportList({ session, inbox = false }: { session: Session; inbox
 }
 export function ReportsPage() {
   return <div className="page narrow stack">
-    <h1>My reports</h1>
+    <div className="between"><h1>My reports</h1><Link className="link" href="/dashboard">All my programs</Link></div>
     <ProgramSwitcher page="reports"/>
-    <AuthGate>{session => <ReportList session={session}/>}</AuthGate>
+    <AuthGate>{session => <><DraftResume session={session}/><ReportList session={session}/></>}</AuthGate>
   </div>;
 }
 
-export function SponsorReviews({session, onReviewReward}: {session: Session; onReviewReward: (id: string) => void}) {
+export function SponsorReviews({session, onReviewReward, onLock}: {
+  session: Session; onReviewReward: (id: string,amount?:string) => void; onLock: () => void;
+}) {
   const reports = useReports(session,"funding");
+  const {program} = useActions();
   const [active,setActive] = useState<string>();
   return <>
     <div className="stack-tight"><h2>Accepted reports</h2>
       <p>Read recommendations, record fixes and approve redacted summaries. Technical reports stay with researchers and triagers.</p>
     </div>
-    <KeyGate session={session}>{secret => reports.error ?
+    <KeyGate session={session} onLock={onLock}>{secret => reports.error ?
       <Retry retry={reports.refetch} text={errorLabel(reports.error)}/> :
       !reports.data ? <p>Loading accepted reports…</p> : !reports.data.length ?
         <Empty title="Ready for review">Accepted reports will appear here. Your key can receive private recommendations.</Empty> :
@@ -253,7 +294,8 @@ export function SponsorReviews({session, onReviewReward}: {session: Session; onR
               {active === report.id ? <ChevronUp size={17}/> : <ChevronDown size={17}/>}
             </button>
             {active === report.id && <div className="details stack">
-              <ReviewDetails session={session} report={report} secret={secret} onReviewReward={onReviewReward}/>
+              <ReviewDetails session={session} report={report} secret={secret}
+                canRecommend={reviewOpen(program)} onReviewReward={onReviewReward}/>
             </div>}
           </li>)}</ul>}
     </KeyGate>

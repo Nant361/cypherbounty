@@ -67,6 +67,11 @@ export async function reportsFixture(inbox, states) {
       signed.push(data.message.awardId);
       return author.signTypedData(data);
     },
+    unlock: async page=>{
+      await page.locator("[name=passphrase]").fill(passphrase);
+      await button(page,"Unlock key").click();
+      await button(page,"Save backup").waitFor();
+    },
     restore: async page=>{
       await page.locator("[name=backup]").setInputFiles({
         name:"synthetic.asc",mimeType:"application/pgp-keys",buffer:Buffer.from(secret.privateKey),

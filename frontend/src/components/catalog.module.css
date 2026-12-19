@@ -14,6 +14,10 @@
 .terms {display:contents}
 .reward {font-weight:550;font-variant-numeric:tabular-nums}
 .prefix {color:var(--sub);font-weight:400}
+@media (min-width:801px) {
+  .details > aside {grid-area:1 / 2}
+  .details > div {grid-area:1 / 1}
+}
 @media (min-width:701px) {
   .prefix {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 }

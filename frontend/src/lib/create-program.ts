@@ -1,6 +1,6 @@
 import { formatEther, isAddressEqual, type Address, type Hex, type WalletClient } from "viem";
 import { bscTestnet } from "viem/chains";
-import { api, Notice } from "./api";
+import { api, Notice, walletFailure } from "./api";
 import { chain } from "@shared/network";
 import { deploymentData } from "@shared/deployment";
 import { policySchema } from "@shared/policy";
@@ -37,16 +37,26 @@ export async function deployProgram(owner: Address, wallet: WalletClient, policy
   }
   // Reserve this slot before the prompt. If the provider disconnects after sending,
   // recovery asks for the original transaction instead of broadcasting a second one.
-  localStorage.setItem(key, JSON.stringify({ policy }));
+  const reserved = JSON.stringify({ policy });
+  localStorage.setItem(key, reserved);
   let hash: Hex;
   try {
     hash = await wallet.sendTransaction({
       chain: bscTestnet, account: signer, data: deploymentData(owner, policy), gas,
     });
   } catch (err) {
-    if (err instanceof Error && /rejected|denied|cancelled|4001/i.test(err.message)) localStorage.removeItem(key);
-    throw err;
+    const reason = walletFailure(err);
+    if (reason === "declined" || reason === "gas") {
+      if (localStorage.getItem(key) === reserved) localStorage.removeItem(key);
+      throw err;
+    }
+    if (reason === "pending" || reason === "disconnected") throw err;
+    throw new Notice("The wallet didn’t return a deployment hash. Check its activity for a contract creation before deploying again.");
   }
+  if (typeof hash !== "string" || !/^0x[0-9a-f]{64}$/i.test(hash)) {
+    throw new Notice("The wallet returned an invalid hash. Find the deployment in your wallet activity before continuing.");
+  }
+  hash = hash.toLowerCase() as Hex;
   try { localStorage.setItem(key, JSON.stringify({ policy, hash })); }
   catch { /* Keep the confirmed hash in the page even if the browser runs out of storage. */ }
   return hash;

@@ -4,6 +4,8 @@ import type { PrivateKey } from "openpgp";
 import type { Session } from "@/components/wallet";
 import { assignment, reportDraft } from "./report-draft";
 import { Notice } from "./api";
+import type { SubmissionAttempt } from "./seal";
+import type { Attachment } from "./evidence";
 
 type LockGuard = RefObject<(() => Promise<boolean>) | null>;
 type State = "loading" | "empty" | "restored" | "saving" | "saved" | "unreadable" | "failed";
@@ -17,7 +19,9 @@ export function useReportDraft({ project, account }: Session, secret: PrivateKey
   const [error, setError] = useState("");
   const [rotated, setRotated] = useState(false);
   const [hasEvidence, setHasEvidence] = useState(false);
+  const [restoredFiles, setRestoredFiles] = useState<Attachment[]>([]);
   const [confirm, setConfirm] = useState(false);
+  const [attempt, setAttempt] = useState<SubmissionAttempt>();
   const timer = useRef<number | undefined>(undefined);
   const pending = useRef<FormData | null>(null);
   const writing = useRef<{ data: FormData; job: Promise<boolean> } | null>(null);
@@ -39,12 +43,14 @@ export function useReportDraft({ project, account }: Session, secret: PrivateKey
         const input = f.elements.namedItem("evidence") as HTMLInputElement;
         input.files = evidence.files;
         if (input.files.length !== files.length) throw new Error();
+        setRestoredFiles(files);
         setHasEvidence(true);
       }
       for (const [name, value] of Object.entries(fields)) {
         (f.elements.namedItem(name) as HTMLInputElement).value = value;
       }
       setRotated(draft.reviewer !== currentReviewer);
+      setAttempt(draft.attempt);
       setState("restored");
     }).catch(() => {
       if (!active) return;
@@ -115,16 +121,30 @@ export function useReportDraft({ project, account }: Session, secret: PrivateKey
     timer.current = window.setTimeout(flush, 350);
     setState("saving");
   }
-  function clear() {
+  async function remember(data: FormData, identity: SubmissionAttempt) {
+    if (!await flush()) throw new Notice("Save your encrypted draft before submitting.");
+    try {
+      // Keep recovery data inside the author's signed draft. Never send without a durable ID.
+      await store.save(data, identity);
+      setAttempt(identity);
+      setState("saved");
+    } catch (err) {
+      if (err instanceof Notice) throw err;
+      throw new Notice("Nothing was sent. Free up space to save your submission on this device, then try again.");
+    }
+  }
+  const clear = useCallback(() => {
     window.clearTimeout(timer.current);
     store.clear();
     pending.current = null;
     form.current?.reset();
     setHasEvidence(false);
+    setRestoredFiles([]);
     setRotated(false);
     setConfirm(false);
+    setAttempt(undefined);
     setError("");
     setState("empty");
-  }
-  return [form, { state, error, rotated, hasEvidence, edit, confirm, setConfirm, clear, flush }] as const;
+  }, [store]);
+  return [form, { state, error, rotated, hasEvidence, restoredFiles, edit, confirm, setConfirm, clear, flush, attempt, remember }] as const;
 }

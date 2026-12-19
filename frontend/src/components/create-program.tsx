@@ -7,25 +7,39 @@ import type { Address, Hex } from "viem";
 import { policyHash, policySchema } from "@shared/policy";
 import { days, explorer, programPath, short, token, type Policy, type Project } from "@shared/program";
 import { errorLabel, Notice } from "@/lib/api";
+import { rememberProgram } from "@/lib/program-memory";
+import { useCatalog } from "@/lib/use-program";
 import { deployProgram, estimateDeployment, finishDeployment, pendingKey, restoreDeployment,
   type PendingDeployment } from "@/lib/create-program";
 import { Back, CopyAddress, Dialog } from "./common";
 import { CopyPublic } from "./copy-public";
 import { AuthGate, useIdentity } from "./wallet";
 import { Amount } from "./rewards";
+import { GasBalance } from "./gas-balance";
 
 const emptyDraft = { title:"", description:"", scope:"", rules:"", cap:"", settlement:"2", triager:"" };
-type Draft = typeof emptyDraft & { testWindow?: boolean };
+type Draft = typeof emptyDraft & { testWindow?: boolean; editedAt?: number };
+type Field = keyof typeof emptyDraft;
 type Review = { policy: Policy; cost: string; gas: bigint };
 const subscribeHydration = () => () => {};
 
 function draftKey(owner?: Address) {
   return "cb-policy:97:" + (owner ?? "guest");
 }
-function savedDraft(owner?: Address): Draft {
-  if (typeof window === "undefined") return emptyDraft;
+function editDraft<T extends keyof Draft>(draft: Draft, field: T, value: Draft[T]): Draft {
+  return { ...draft, [field]:value, editedAt:Date.now() };
+}
+function draftTime(draft: Draft) {
+  return typeof draft.editedAt === "number" && Number.isFinite(new Date(draft.editedAt).getTime()) ?
+    new Date(draft.editedAt).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"}) : "Time unknown";
+}
+function draftLabel(draft: Draft) {
+  return (draft.title.trim() || "Untitled") + " · " + draftTime(draft);
+}
+function savedDraft(owner?: Address): Draft | undefined {
+  if (typeof window === "undefined") return;
   try {
-    const stored = sessionStorage.getItem(draftKey(owner)) ?? sessionStorage.getItem(draftKey());
+    const stored = sessionStorage.getItem(draftKey(owner));
     if (stored) {
       const draft = JSON.parse(stored);
       if (Object.keys(emptyDraft).every(key => typeof draft[key] === "string")) {
@@ -34,7 +48,16 @@ function savedDraft(owner?: Address): Draft {
       }
     }
   } catch { /* Draft storage is optional. */ }
-  return emptyDraft;
+}
+
+function parseDraft(owner: Address, draft: Draft) {
+  const days = Number(draft.settlement);
+  return policySchema(owner).safeParse({
+    version: 2, title: draft.title, description: draft.description, rules: draft.rules,
+    cap: draft.cap, triager: draft.triager,
+    scope: draft.scope.split(/\r?\n/).map(s => s.trim()).filter(Boolean),
+    settlement: draft.testWindow ? 300 : Number.isInteger(days) ? days * 86400 : 0,
+  });
 }
 
 function ReviewPolicy({ policy, owner }: { policy: Policy; owner: Address }) {
@@ -81,7 +104,22 @@ function Created({ project }: { project: Project }) {
 export function CreateProgram() {
   const { account, wallet, signedIn } = useIdentity();
   const cache = useQueryClient();
-  const [draft,setDraft] = useState(() => savedDraft(account));
+  const registry = useCatalog();
+  const [drafts,setDrafts] = useState(() => ({
+    guest: savedDraft(), wallet: account ? savedDraft(account) : undefined,
+  }));
+  const [guest,setGuest] = useState(!!drafts.guest || !account);
+  const draft: Draft = (guest ? drafts.guest : drafts.wallet) ?? emptyDraft;
+  const [validate,setValidate] = useState(false);
+  const [storageFailed,setStorageFailed] = useState(false);
+  const parsed = account ? parseDraft(account,draft) : undefined;
+  const errors: Partial<Record<Field,string>> = {};
+  if (validate && parsed && !parsed.success) {
+    for (const issue of parsed.error.issues) {
+      const field = (issue.path[0] ?? "settlement") as Field;
+      errors[field] ??= field === "settlement" ? "Enter a whole number from 1 to 365." : issue.message;
+    }
+  }
   const hydrated = useSyncExternalStore(subscribeHydration, () => true, () => false);
   const testWindow = hydrated && draft.testWindow === true;
   const [review,setReview] = useState<Review>();
@@ -90,6 +128,7 @@ export function CreateProgram() {
   });
   const [hash,setHash] = useState(pending?.hash ?? "");
   const [discard,setDiscard] = useState(false);
+  const [discardDraft,setDiscardDraft] = useState(false);
   const [created,setCreated] = useState<Project>();
   const [busy,setBusy] = useState("");
   const [error,setError] = useState("");
@@ -102,27 +141,46 @@ export function CreateProgram() {
     });
   }
   function change<T extends keyof Draft>(field: T, value: Draft[T]) {
-    const next = { ...draft, [field]: value };
-    setDraft(next);
+    const next = editDraft(draft,field,value);
+    // Connecting a wallet remounts this page. Keep both drafts separate when they coexist.
+    const keepGuest = !account || (guest && !!drafts.wallet);
+    setDrafts(keepGuest ? { ...drafts, guest: next } : { wallet: next, guest: guest ? undefined : drafts.guest });
+    setGuest(keepGuest);
     try {
-      sessionStorage.setItem(draftKey(account), JSON.stringify(next));
-      if (account) sessionStorage.removeItem(draftKey());
-    } catch { /* All fields still work without session storage. */ }
+      sessionStorage.setItem(draftKey(keepGuest ? undefined : account), JSON.stringify(next));
+      if (guest && !keepGuest) sessionStorage.removeItem(draftKey());
+      setStorageFailed(false);
+    } catch { setStorageFailed(true); }
   }
-  function bind(field: keyof typeof emptyDraft) {
+  function removeDraft() {
+    setDiscardDraft(false);
+    try { sessionStorage.removeItem(draftKey(guest ? undefined : account)); }
+    catch { setError("Couldn’t remove the draft. Check browser storage and try again."); return; }
+    setDrafts(guest ? {guest:undefined,wallet:drafts.wallet} : {guest:drafts.guest,wallet:undefined});
+    setGuest(!account || (!guest && !!drafts.guest));
+    setError(""); setStorageFailed(false); setValidate(false);
+    top();
+  }
+  function bind(field: Field) {
     return { name: field, value: draft[field],
+      "aria-invalid": errors[field] ? true : undefined,
+      "aria-describedby": errors[field] ? field + "-error" : undefined,
       onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => change(field, e.target.value) };
   }
+  function feedback(field: Field) {
+    return errors[field] && <small id={field + "-error"} role="alert">{errors[field]}</small>;
+  }
 
-  async function prepare(event: FormEvent) {
+  async function prepare(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!account || !signedIn || !wallet || lock.current || pending || review) return;
-    const { testWindow, ...terms } = draft;
-    const parsed = policySchema(account).safeParse({
-      ...terms, version: 2, scope: draft.scope.split(/\r?\n/).map(s => s.trim()).filter(Boolean),
-      settlement: testWindow ? 300 : Number(draft.settlement) * 86400,
-    });
-    if (!parsed.success) { setError(parsed.error.issues[0].message); return; }
+    if (!account || !parsed || !signedIn || !wallet || lock.current || pending || review) return;
+    setValidate(true);
+    if (!parsed.success) {
+      setError("");
+      const form = event.currentTarget;
+      requestAnimationFrame(() => form.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus());
+      return;
+    }
     lock.current = true;
     setBusy("Estimating deployment gas…"); setError("");
     try {
@@ -141,6 +199,9 @@ export function CreateProgram() {
     try {
       let tx = hash.trim().toLowerCase();
       if (!pending && review) {
+        setBusy("Checking the program registry…");
+        const check = await registry.refetch();
+        if (check.isError || !check.data) return;
         setBusy("Confirm deployment in your wallet…");
         tx = await deployProgram(account, wallet, policy, review.gas);
         setHash(tx); setPending({ policy, hash: tx as Hex }); setReview(undefined);
@@ -149,7 +210,16 @@ export function CreateProgram() {
       if (!/^0x[0-9a-f]{64}$/.test(tx)) throw new Notice("Use the full deployment transaction hash.");
       setBusy("Waiting for three confirmations and verifying the escrow…");
       const result = await finishDeployment(account, policy, tx as Hex, !!pending);
-      try { sessionStorage.removeItem(draftKey(account)); sessionStorage.removeItem(draftKey()); } catch {}
+      rememberProgram(account,result.address,result.title);
+      // Recovery can finish in a later session. Never erase an unrelated draft.
+      for (const owner of guest ? [undefined,account] : [account,undefined]) {
+        const saved = savedDraft(owner);
+        const candidate = saved && parseDraft(account,saved);
+        if (candidate?.success && policyHash(account,candidate.data) === policyHash(account,policy)) {
+          try { sessionStorage.removeItem(draftKey(owner)); } catch {}
+          break;
+        }
+      }
       void cache.invalidateQueries({ queryKey: ["catalog"] });
       setCreated(result);
       window.scrollTo({ top: 0 });
@@ -173,27 +243,39 @@ export function CreateProgram() {
           "Define the public rules and deploy a dedicated reward escrow on BSC Testnet."}</p></div>
       <div className="create-grid">
         {policy && account ? <ReviewPolicy policy={policy} owner={account}/> :
-          <form id="program-form" autoComplete="off" onSubmit={prepare}>
+          <form id="program-form" autoComplete="off" onSubmit={prepare} noValidate>
             <fieldset className="stack" disabled={!!busy}>
+              {hydrated && drafts.guest && drafts.wallet && <label>Choose a draft
+                <select value={guest ? "guest" : "wallet"} onChange={event => {
+                  setGuest(event.target.value === "guest"); setValidate(false); setError("");
+                }}>
+                  <option value="guest">Guest draft · {draftLabel(drafts.guest)}</option>
+                  <option value="wallet">Wallet draft · {draftLabel(drafts.wallet)}</option>
+                </select>
+                <small>Last edited · {draftTime(draft)}. Both drafts are saved separately in this tab.</small>
+              </label>}
+              {storageFailed && <p role="alert">This browser couldn’t save your draft. Copy your details before leaving this page.</p>}
               <section className="stack">
                 <h2>Program details</h2>
                 <label>Program name<input {...bind("title")} minLength={3} maxLength={72}
-                  required placeholder="e.g. Checkout sandbox"/></label>
+                  required placeholder="e.g. Checkout sandbox"/>{feedback("title")}</label>
                 <label>Description<textarea {...bind("description")} required rows={3} minLength={10} maxLength={480}
-                  placeholder="What can researchers try in this program?"/></label>
+                  placeholder="What can researchers try in this program?"/>{feedback("description")}</label>
                 <label>In scope<textarea {...bind("scope")} required rows={3} maxLength={1452}
                   placeholder={"Checkout form\nPayment status"}/>
+                  {feedback("scope")}
                   <small>One item per line, up to 12. Researchers choose from these items when submitting.</small></label>
                 <label>Rules<textarea {...bind("rules")} required rows={4} minLength={10} maxLength={3000}
-                  placeholder="Describe permitted tests, exclusions and eligibility for a reward."/></label>
+                  placeholder="Describe permitted tests, exclusions and eligibility for a reward."/>{feedback("rules")}</label>
               </section>
               <section className="stack create-config">
                 <h2>Escrow settings</h2>
                 <label>Triager wallet<input {...bind("triager")} required spellCheck={false}
-                  maxLength={42} placeholder="0x…"/>
+                  maxLength={42} placeholder="0x…"/>{feedback("triager")}
                   <small>Choose a separate wallet. A replacement must accept the role and receive a new key approval.</small></label>
-                <Amount label="Maximum reward per report" value={draft.cap} onChange={v => change("cap",v)}/>
+                <Amount label="Maximum reward per report" name="cap" error={errors.cap} value={draft.cap} onChange={v => change("cap",v)}/>
                 {!testWindow && <label>Settlement window (days)<input {...bind("settlement")} type="number" required min={1} max={365} step={1}/>
+                  {feedback("settlement")}
                   <small>After intake closes, allow 1 to 365 days for final reviews before unreserved funds can be returned.</small></label>}
                 <label className="check"><input type="checkbox" checked={testWindow}
                   onChange={e => change("testWindow",e.target.checked)}/>
@@ -218,12 +300,18 @@ export function CreateProgram() {
               <div><dt>Token</dt><dd>cUSDCMock</dd></div>
               {review && <div><dt>Estimated gas fee</dt><dd>{review.cost} tBNB</dd></div>}
             </dl>
+            {account && <GasBalance account={account} estimated={review?.cost}/>}
             <p className="hint"><FileText size={16}/>All program details are public. Use synthetic test data only.</p>
             <p className="hint"><LockKeyhole size={16}/>After deployment, approve the triager’s report key and fund the escrow to open submissions.</p>
+            {registry.error && <div className="notice">
+              <p role="alert">The program registry is unavailable. You can keep editing. Retry before deploying.</p>
+              <button className="btn secondary" disabled={registry.isFetching} onClick={() => registry.refetch()}>
+                {registry.isFetching ? "Checking…" : "Retry registry"}</button>
+            </div>}
           </>}
           <AuthGate creating>{() => <>
             {!policy ? <button className="btn" type="submit" form="program-form" disabled={!!busy}>Review program</button> :
-              <button className="btn" disabled={!!busy} onClick={confirm}>
+              <button className="btn" disabled={!!busy || (!pending && !!registry.error)} onClick={confirm}>
                 {pending ? "Check deployment" : "Deploy program"}</button>}
             {review && <button className="btn secondary" disabled={!!busy} onClick={() => {
               setError(""); setReview(undefined); top();
@@ -232,10 +320,22 @@ export function CreateProgram() {
           </>}</AuthGate>
           {busy && <p role="status">{busy}</p>}
           {error && <p role="alert">{error}</p>}
-          {!policy && !busy && <Link className="link" href="/programs">Cancel</Link>}
+          {!policy && !busy && <div className="between">
+            <Link className="link" href="/programs">Cancel</Link>
+            {hydrated && draft !== emptyDraft && <button className="link" onClick={()=>setDiscardDraft(true)}>
+              Discard selected draft</button>}
+          </div>}
         </aside>
       </div>
     </div>
+    {discardDraft && <Dialog title="Discard selected draft?" close={()=>setDiscardDraft(false)}>
+      <strong>{guest ? "Guest draft" : "Wallet draft"} · {draftLabel(draft)}</strong>
+      <p>This removes only the selected draft from this tab. You can’t undo this action.</p>
+      <div className="row">
+        <button className="btn secondary" data-initial-focus onClick={()=>setDiscardDraft(false)}>Keep draft</button>
+        <button className="btn danger" onClick={removeDraft}>Discard draft</button>
+      </div>
+    </Dialog>}
     {discard && account && <Dialog title="Discard saved deployment?" close={() => setDiscard(false)}>
       <p>Check your wallet first. Clearing this browser record won’t cancel a transaction. Deploying again costs gas and creates another escrow.</p>
       <div className="row"><button className="btn secondary" onClick={() => setDiscard(false)}>Keep record</button>

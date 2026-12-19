@@ -11,6 +11,7 @@ import { assertWallet, useWallet } from "@/lib/use-wallet";
 import { short, type Project } from "@shared/program";
 import { useProject } from "@/lib/use-program";
 import { CopyAddress, Dialog, Empty } from "./common";
+import { CopyPublic } from "./copy-public";
 
 type Identity = ReturnType<typeof useWallet> & { connect: () => void; signedIn: boolean; signInStep?: SignInStep;
   signIn: () => void; sessionError?: string; checking: boolean };
@@ -28,7 +29,9 @@ function ConnectorOption({ connector, select, pending }: {
     void connector.getProvider().then(provider => setAvailable(Boolean(provider))).catch(() => setAvailable(false));
   }, [connector]);
   if (available === false) return <div className="notice">
-    <p>No browser wallet detected. Install an EVM wallet or open this page in your wallet browser.</p>
+    <p>No browser wallet detected. Already have a wallet? Paste this link into the browser inside your wallet app.</p>
+    <CopyPublic page/>
+    <p>Local drafts and report keys stay in this browser. The link only opens the page.</p>
     <a className="link" href="https://metamask.io/download/" target="_blank" rel="noreferrer">
       Get MetaMask <ArrowUpRight size={16} /></a></div>;
   return <button className="btn secondary wide" disabled={!available || pending} onClick={select}>

@@ -4,19 +4,20 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { PrivateKey } from "openpgp";
 import { ArrowUpRight, RefreshCw } from "lucide-react";
 import { parseAmount } from "@chain/src/input";
-import { api, errorLabel, Notice } from "@/lib/api";
+import { api, errorLabel, Notice, RequestError } from "@/lib/api";
 import { programApi, short, type Report, type Registry, type KeyRecord } from "@shared/program";
 import type { Contents, Context, Message } from "@shared/correspondence";
 import type { Content } from "@/lib/seal";
 import { assertWallet } from "@/lib/use-wallet";
+import { useReviewDraft } from "@/lib/use-review-draft";
 import { DisclosureEditor } from "./disclosure";
 import { CopyAddress, Dialog, Retry } from "./common";
 import type { Session } from "./wallet";
 
-type Props = { session: Session; report: Report; secret: PrivateKey };
+type Props = { session: Session; report: Report; secret: PrivateKey; onReviewReward?: (id: string, amount?: string) => void };
 type Send = (action: string, body: unknown) => Promise<void>;
 
-function ReadNote({ session,report,secret,item }: Props & {item: Message}) {
+function ReadNote({ session,report,secret,item,onReviewReward }: Props & {item: Message}) {
   const [note,setNote] = useState<Contents>();
   const [error,setError] = useState("");
   const [busy,setBusy] = useState(false);
@@ -35,6 +36,8 @@ function ReadNote({ session,report,secret,item }: Props & {item: Message}) {
     </div>
     <small>From {short(item.sender)} · Assignment {item.version}</small>
     {note?.kind === "recommendation" && <p>{note.severity} severity · {note.amount} cUSDCMock suggested</p>}
+    {note?.kind === "recommendation" && onReviewReward && item.version === (session.project.triagerEpoch ?? 1) &&
+      <button className="link" onClick={()=>onReviewReward(report.id,note.amount)}>Use suggested amount</button>}
     {note && <p className="excerpt multiline">{note.text}</p>}
     {error && <p role="alert">{error}</p>}
   </section>;
@@ -48,6 +51,8 @@ function Compose({ session,report,secret,kind,target,send }: Props & {
   const [error,setError] = useState("");
   const { account,project } = session;
   const recommendation = kind === "recommendation";
+  const local = useReviewDraft(session,report.id,kind,secret);
+  const fields = local.fields ?? {text:"",base:0};
   const recipient = recommendation ? project.owner : report.author;
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -67,26 +72,31 @@ function Compose({ session,report,secret,kind,target,send }: Props & {
       const ciphertext = await sealMessage(report.id,project.address,account,recipient,
         project.triagerEpoch ?? 1,body,secret,target);
       await send("note",{kind,ciphertext});
+      local.clear();
     } catch (err) { setError(errorLabel(err)); }
     finally { setBusy(false); }
   }
-  if (!editing) return <button className="btn secondary" onClick={()=>setEditing(true)}>
+  if (!editing && !local.fields) return <button className="btn secondary" disabled={local.loading} onClick={()=>setEditing(true)}>
     {recommendation ? "Recommend a reward" : "Write feedback"}</button>;
-  return <form className="stack" onSubmit={submit} autoComplete="off">
+  return <form className="stack" onSubmit={submit} autoComplete="off" data-review-editor>
     <fieldset className="stack" disabled={busy}>
       {recommendation && <div className="field-pair">
-        <label>Reviewed severity<select name="severity" defaultValue="" required>
+        <label>Reviewed severity<select name="severity" value={fields.severity ?? ""} required
+          onChange={e=>local.edit({...fields,severity:e.target.value})}>
           <option disabled value="">Select severity</option>{["Low","Medium","High","Critical"].map(v=><option key={v}>{v}</option>)}
         </select></label>
-        <label>Suggested cUSDCMock<input name="amount" inputMode="decimal" maxLength={21} required placeholder="0.00"/></label>
+        <label>Suggested cUSDCMock<input name="amount" inputMode="decimal" maxLength={21} required placeholder="0.00"
+          value={fields.amount ?? ""} onChange={e=>local.edit({...fields,amount:e.target.value})}/></label>
       </div>}
       <label>{recommendation ? "Rationale for sponsor" : "Feedback for researcher"}
-        <textarea name="note" rows={3} required minLength={3} maxLength={2000}/>
+        <textarea name="note" rows={3} required minLength={3} maxLength={2000} value={fields.text}
+          onChange={e=>local.edit({...fields,text:e.target.value})}/>
         <small>Only you and the {recommendation ? "sponsor" : "researcher"} can read this note. You can send it once.
           {recommendation && " Leave out technical details. The sponsor decides the actual amount."}</small></label>
+      {local.message && <small role={local.warning ? "alert" : "status"}>{local.message}</small>}
       <div className="row">
         <button className="btn" type="submit">{recommendation ? "Send recommendation" : "Send feedback"}</button>
-        <button className="btn secondary" type="button" onClick={()=>setEditing(false)}>Cancel</button>
+        <button className="btn secondary" type="button" onClick={()=>{ if (local.discard()) setEditing(false); }}>Cancel</button>
       </div>
       {error && <p role="alert">{error}</p>}
     </fieldset>
@@ -130,7 +140,7 @@ export function Handoff({session,report,secret,clear}: Props & {clear:Content}) 
   </section>;
 }
 
-export function ReviewDetails(props: Props & {inbox?: boolean; onReviewReward?: (id: string) => void}) {
+export function ReviewDetails(props: Props & {inbox?: boolean; canRecommend?: boolean}) {
   const {session,report,secret,inbox} = props;
   const {project,account} = session;
   const sponsor = account === project.owner;
@@ -151,7 +161,11 @@ export function ReviewDetails(props: Props & {inbox?: boolean; onReviewReward?: 
   if (!current) return <p role="alert">This review has no recorded status.</p>;
   const send: Send = async (action,body) => {
     await assertWallet(session.wallet);
-    await api(route(action),account,body);
+    try { await api(route(action),account,body); }
+    catch (error) {
+      if (error instanceof RequestError && error.status === 409) await query.refetch();
+      throw error;
+    }
     await Promise.all(["case","reports","disclosures"].map(k => cache.invalidateQueries({queryKey:[k,project.address]})));
   };
   async function resolve() {
@@ -165,7 +179,10 @@ export function ReviewDetails(props: Props & {inbox?: boolean; onReviewReward?: 
   return <>
     <section className="stack-tight divided">
       <div className="between"><h3>Review history</h3>
-        <button className="link" disabled={query.isFetching} onClick={()=>query.refetch()}><RefreshCw size={14}/>Sync review</button></div>
+        <button className="link" disabled={query.isFetching} onClick={()=>{
+          void query.refetch();
+          void cache.invalidateQueries({queryKey:["reports",project.address]});
+        }}><RefreshCw size={14}/>Sync review</button></div>
       <ol className="review-log">{data.events.map(event=><li key={event.revision}>
         <span>{event.kind === "handoff" ? "Shared with replacement triager" :
           event.state + (event.kind === "import" ? " (imported)" : "")}</span>
@@ -177,12 +194,13 @@ export function ReviewDetails(props: Props & {inbox?: boolean; onReviewReward?: 
         <small>Merge verified at commit <code>{short(data.proof.sha)}</code>. Check the fix separately.</small>
       </div>}
     </section>
-    {data.notes.map(item=><ReadNote key={item.kind+"-"+item.version} {...props} item={item}/>)}
+    {data.notes.map(item=><ReadNote key={item.kind+"-"+item.version} {...props} item={item}
+      onReviewReward={props.canRecommend ? props.onReviewReward : undefined}/>)}
     {sponsor && props.onReviewReward &&
       <button className="btn secondary" onClick={() => props.onReviewReward?.(report.id)}>Review reward</button>}
     {inbox && current.state !== "Submitted" && report.authorKey && !sent("feedback") &&
       <Compose {...props} kind="feedback" target={report.authorKey} send={send}/>}
-    {inbox && current.state === "Accepted" && !sent("recommendation") &&
+    {inbox && props.canRecommend && current.state === "Accepted" && !sent("recommendation") &&
       (data.partner ? <Compose {...props} kind="recommendation" target={data.partner} send={send}/> :
         <p>The sponsor needs to create a key in Reviews before you can recommend a reward.</p>)}
     {sponsor && current.state === "Accepted" && <section className="stack divided">
@@ -202,7 +220,7 @@ export function ReviewDetails(props: Props & {inbox?: boolean; onReviewReward?: 
     {busy && <p role="status">Updating the report…</p>}
     {error && <p role="alert">{error}</p>}
     {!inbox && ["Remediated","Closed"].includes(current.state) && <DisclosureEditor
-      key={data.disclosure?.version ?? 0} context={data} session={session} report={report} secret={secret}
+      context={data} session={session} report={report} secret={secret}
       send={body=>send("disclosure",body)}/>}
   </>;
 }

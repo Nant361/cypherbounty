@@ -1,11 +1,13 @@
 "use client";
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { encodeFunctionData } from "viem";
 import { useQuery } from "@tanstack/react-query";
 import { LockKeyhole } from "lucide-react";
 import Link from "next/link";
 import { days, escrowAt, programPath, sandbox, token, tokenAbi } from "@shared/program";
 import { useProject } from "@/lib/use-program";
+import { useReports } from "@/lib/use-reports";
+import { useAwardSummary } from "@/lib/award-summary";
 import { ProgramSwitcher } from "./program-switcher";
 import { TriagerApproval } from "./triager-approval";
 import { chain } from "@shared/network";
@@ -13,7 +15,7 @@ import { withZama } from "@/lib/transactions";
 import { AuthGate } from "./wallet";
 import { CopyAddress, Dialog, Empty, Retry } from "./common";
 import { Reveal, Transactions, useActions } from "./transactions";
-import { Amount, RewardList, validAmount } from "./rewards";
+import { Amount, ReservationDrafts, RewardList, validAmount } from "./rewards";
 import { ReportList, SponsorReviews } from "./reports";
 import { PrepareTokens, Rotation } from "./escrow-tools";
 
@@ -96,13 +98,36 @@ function Funding() {
   </>;
 }
 
-function Settings() {
-  const { owner, triager, address, version } = useProject();
+function Countdown({ seconds }: { seconds: number }) {
+  const [remaining,setRemaining] = useState(seconds);
+  useEffect(()=>{
+    const end = Date.now() + seconds * 1000;
+    const timer = setInterval(()=>{
+      const left = Math.max(0,Math.ceil((end-Date.now())/1000));
+      setRemaining(left);
+      if (!left) clearInterval(timer);
+    },1000);
+    return ()=>clearInterval(timer);
+  },[seconds]);
+  const digits = (n:number) => String(Math.floor(n)).padStart(2,"0");
+  return <small>{remaining > 0 ?
+    "Time left to reserve · " + digits(remaining/3600) + ":" + digits(remaining/60%60) + ":" + digits(remaining%60) :
+    "Waiting for the chain to confirm the deadline."}</small>;
+}
+
+function Settings({openRewards}: {openRewards:()=>void}) {
+  const { owner, triager, address, version, title } = useProject();
   const escrow = escrowAt(address);
-  const { program, busy, run } = useActions();
+  const { program, busy, run, session } = useActions();
   const [confirmation,setConfirmation] = useState<"closeIntake" | "refundAvailable" | null>(null);
   const close = confirmation === "closeIntake";
   const ready = program.phase === "Intake closed" && program.timestamp >= program.refundAfter;
+  const reports = useReports(session,"funding",!!confirmation);
+  const summary = useAwardSummary(address,session.account,confirmation && !reports.error ? reports.data : undefined);
+  const unknown = !!reports.error || !!summary.error;
+  const checking = !unknown && (reports.isFetching || summary.isPending || summary.isFetching);
+  const pending = Object.values(summary.data ?? {}).filter(state =>
+    ["Awaiting authorization","Eligible","Needs revision","Reserving"].includes(state)).length;
   return <>
     <h2>Program settings</h2>
     <dl className="facts settings">
@@ -118,17 +143,29 @@ function Settings() {
       <p>New reports and deposits stop immediately. Existing reviews can continue for {days(program.settlement)}. This change is permanent.</p>
       <button className="btn secondary" disabled={busy || !!program.pending} onClick={() => setConfirmation("closeIntake")}>Review closure</button>
     </section> : program.phase === "Intake closed" ? <section className="panel stack"><h3>Return available funds</h3>
-      <p>Refunds unlock on {new Date(program.refundAfter * 1000).toLocaleString("en-GB")}. Reserved rewards remain claimable.</p>
+      <p>Reservation deadline · {new Date(program.refundAfter * 1000).toLocaleString("en-GB",{timeZoneName:"short"})}.
+        Reserved rewards remain claimable after the refund.</p>
+      {ready ? <small>The refund is available now.</small> :
+        <Countdown key={program.timestamp} seconds={program.refundAfter-program.timestamp}/>}
       <button className="btn secondary" disabled={!ready || busy || !!program.pending} onClick={() => setConfirmation("refundAvailable")}>Review refund</button>
     </section> : <p>{program.phase === "Draft" ? "Finalize a positive deposit to open the program." :
       "Reserved rewards remain claimable after the program settles."}</p>}
     {version === 2 ? <Rotation/> : <p>This original escrow has a fixed triager. New programs support two-step changes.</p>}
     {confirmation && <Dialog title={close ? "Close intake permanently?" : "Refund available funds?"}
       close={() => setConfirmation(null)}>
-      <p>{close ? "This program cannot reopen after you confirm. Continue only after coordinating with the triager." :
+      <strong>{title}</strong>
+      <p>{close ? "This program cannot reopen. New reports and deposits stop immediately. You have " +
+        days(program.settlement) + " to reserve rewards for existing reports." :
         "The remaining unreserved amount will return to the sponsor wallet."}</p>
+      {unknown ? <p role="alert">Unreserved report count unknown. Check Rewards before continuing.</p> :
+        checking ? <p role="status">Checking accepted reports and reservations…</p> :
+          <p role="status">{pending} accepted {pending === 1 ? "report" : "reports"} without a confirmed reservation.
+            {!close && " New reservations are closed."}</p>}
+      <p>Reserved rewards remain claimable after settlement.</p>
+      <button className="link" onClick={openRewards}>Review rewards</button>
       <div className="row"><button className="btn secondary" onClick={() => setConfirmation(null)}>Cancel</button>
-        <button className="btn danger" disabled={busy || !!program.pending} onClick={() => {
+        <button className="btn danger" disabled={busy || checking || !!program.pending ||
+          (close ? program.phase !== "Open" : !ready)} onClick={() => {
           setConfirmation(null);
           void run("Checking program state…", async () => ({ to: escrow.address,
             data: encodeFunctionData({ abi: escrow.abi, functionName: confirmation }) }));
@@ -149,8 +186,12 @@ function Sponsor() {
     return "Funding";
   });
   const [rewardId, setRewardId] = useState<string>();
+  const [amounts,setAmounts] = useState<Record<string,string>>({});
+  function update(id:string,amount:string) {
+    setAmounts(previous=>({...previous,[id]:amount}));
+  }
   function select(name: string, id?: string) {
-    setRewardId(id);
+    if (id) setRewardId(id);
     setTab(name);
     try { sessionStorage.setItem(storageKey, name); } catch {}
   }
@@ -162,8 +203,15 @@ function Sponsor() {
     {session.project.address !== sandbox.address && ["Funding","Settings"].includes(tab) &&
       <TriagerApproval session={session} openReviews={tab === "Funding" ? () => select("Reviews") : undefined}/>}
     {tab === "Funding" ? <Funding/> : tab === "Reviews" ?
-      <SponsorReviews session={session} onReviewReward={id => select("Rewards", id)}/> :
-      tab === "Rewards" ? <RewardList session={session} sponsor selectedId={rewardId}/> : <Settings/>}
+      <SponsorReviews session={session} onLock={()=>{ setAmounts({}); setRewardId(undefined); }}
+        onReviewReward={(id,amount)=>{
+          if (amount && amounts[id] && amounts[id] !== amount && !window.confirm("Replace your amount with the suggested reward?")) return;
+          if (amount) update(id,amount);
+          select("Rewards", id);
+        }}/> :
+      tab === "Rewards" ? <ReservationDrafts.Provider value={{amounts,update}}>
+        <RewardList session={session} sponsor selectedId={rewardId} onShowAll={()=>setRewardId(undefined)}/>
+      </ReservationDrafts.Provider> : <Settings openRewards={()=>{ setRewardId(undefined); select("Rewards"); }}/>}
   </>;
 }
 
@@ -178,7 +226,8 @@ export function Workspace() {
       <Rotation nominee/></Transactions> : session.account === triager || session.account === owner ?
       <Transactions session={session}>
         <p>{title} · {session.account === owner ? "Sponsor" : "Triager"}</p>
-        {session.account === owner ? <Sponsor/> : <ReportList session={session} inbox/>}
+        {session.account === owner ? <Sponsor key={[session.account,project.address,project.triagerEpoch].join(":")}/> :
+          <ReportList session={session} inbox/>}
       </Transactions> :
       <Empty title="Researcher wallet" action={<Link className="btn" href={programPath(project,"reports")}>View my reports</Link>}>
         Only the sponsor and triager can manage this program. Choose a program you manage above or create one with this wallet.

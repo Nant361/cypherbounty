@@ -65,6 +65,10 @@ export type Registry = { own: KeyRecord | null; reviewer: KeyRecord | null; spon
 export type Review = "Submitted" | "In review" | "Accepted" | "Rejected" | "Duplicate" | "Remediated" | "Closed";
 export const accepted = (state: Review) => ["Accepted", "Remediated", "Closed"].includes(state);
 export type Consent = { awardId: Hex; nonce: string; deadline: number; signature: Hex };
+export type DashboardReport = {
+  id: string; state: Review; consentDeadline: number; needsHandoff: boolean; awardId?: Hex;
+};
+export type DashboardGroup = { project: Project; reports: DashboardReport[] | null };
 export type Report = {
   id: string; author: Address; created: string; state: Review; authorKey?: KeyRecord;
   ciphertext?: string; consent?: Consent; consentDeadline?: number; awardId: Hex; paymentHash?: Hex;

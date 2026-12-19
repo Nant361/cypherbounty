@@ -16,9 +16,10 @@ function withKeyLock<T>(name: string, task: () => Promise<T>) {
   return navigator.locks ? navigator.locks.request(name, task) : task();
 }
 
-export function KeyGate({ session, children, requireReviewer, beforeLock }: {
+export function KeyGate({ session, children, requireReviewer, beforeLock, onLock }: {
   session: Session; children: (key: PrivateKey, reviewer: KeyRecord | null) => ReactNode;
   requireReviewer?: boolean; beforeLock?: RefObject<(() => Promise<boolean>) | null>;
+  onLock?: () => void;
 }) {
   const { account, wallet, project } = session;
   const storage = "cipherbounty:pgp:" + project.address + ":" + account;
@@ -141,7 +142,12 @@ export function KeyGate({ session, children, requireReviewer, beforeLock }: {
       <div className="row"><button className="link" onClick={backup}><Download size={15}/>Save backup</button>
         <button className="link" disabled={busy} onClick={async () => {
           setBusy(true);
-          try { if (!beforeLock?.current || await beforeLock.current()) setKey(undefined); }
+          try {
+            if (!beforeLock?.current || await beforeLock.current()) {
+              setKey(undefined);
+              onLock?.();
+            }
+          }
           finally { setBusy(false); }
         }}><LockKeyhole size={15}/>Lock</button></div>
     </div>

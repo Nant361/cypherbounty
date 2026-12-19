@@ -4,9 +4,9 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { ArrowRight, FileText, LayoutDashboard, LockKeyhole, Minus, Play, Plus, Receipt, Wallet, X } from "lucide-react";
 import { useCatalog } from "@/lib/use-program";
-import { lastProgramPath, rememberProgram } from "@/lib/program-memory";
+import { lastProgramPath, programTitle, rememberProgram } from "@/lib/program-memory";
 import { purgeExpiredDrafts } from "@/lib/report-draft";
-import { sandbox } from "@shared/program";
+import { sandbox, short } from "@shared/program";
 import { Bnb, Modal } from "./common";
 import { useIdentity, WalletButton } from "./wallet";
 import styles from "./navbar.module.css";
@@ -20,6 +20,7 @@ function sections(program: string) {
     { name: "Researchers", links: [
       { href: program + "/reports", label: "My reports", icon: FileText },
       { href: program + "/rewards", label: "Rewards", icon: Wallet },
+      { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
     ] },
     { name: "Resources", links: [
       { href: "/demo", label: "Guided demo", icon: Play },
@@ -90,7 +91,9 @@ export function Navbar({ pathname }: { pathname: string }) {
   }, [open, mobile]);
 
   function groups() {
-    return sections(scoped ?? open?.program ?? "").map(({ name, links }) => {
+    const program = scoped ?? open?.program ?? "";
+    const address = program.slice("/programs/".length) || sandbox.address;
+    return sections(program).map(({ name, links }) => {
       const expanded = open?.name === name;
       const id = "nav-" + name;
       const active = links.some(link => link.href === pathname);
@@ -112,8 +115,13 @@ export function Navbar({ pathname }: { pathname: string }) {
         </button>
         <div id={id} className={styles.panel} hidden={!expanded}>
           {expanded && <div className={styles.links}>
+            {name === "Projects" && <p className={styles.context} id={id + "-program"}>
+              <span>{programTitle(account,address) ?? "Selected program"}</span>
+              <code>{short(address)}</code>
+            </p>}
             {links.map(({ href, label, icon: Icon }) => {
               const item = <Link key={href} href={href} prefetch={false}
+                aria-describedby={label === "Workspace" ? id + "-program" : undefined}
                 aria-current={pathname === href ? "page" : undefined} onClick={close}>
                 <Icon size={17} aria-hidden/>{label}
               </Link>;

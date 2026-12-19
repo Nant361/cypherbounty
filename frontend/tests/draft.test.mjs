@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { test } from "node:test";
 import { readMessage } from "openpgp";
 import { sandbox } from "../../backend/shared/program.ts";
-import { assignment, draftKey, purgeExpiredDrafts, reportDraft } from "../src/lib/report-draft.ts";
+import { assignment, draftExpiry, draftKey, purgeExpiredDrafts, reportDraft } from "../src/lib/report-draft.ts";
 import { makeKey, unlock } from "../src/lib/seal.ts";
 
 async function key() {
@@ -73,6 +73,37 @@ test("drafts preserve partial text and files for only their author, wallet and p
   assert.equal(storage.getItem(name),null);
 });
 
+test("submission identity survives reload and edits only inside the signed author draft", async t => {
+  const storage = device(t);
+  const writer = await key();
+  const name = draftKey(sandbox.address,sandbox.owner);
+  const tab = () => reportDraft(sandbox,sandbox.owner,writer);
+  const identity = { id:crypto.randomUUID(), consent:{
+    awardId:"0x"+randomBytes(32).toString("hex"), nonce:"12345678912777",
+    deadline:Math.floor(Date.now()/1000)+86400,signature:"0x"+randomBytes(65).toString("hex"),
+  }};
+  assert.equal(draftExpiry(name),null);
+  await tab().save(data("Pending delivery"),identity);
+  const raw = storage.getItem(name);
+  assert.deepEqual(Object.keys(JSON.parse(raw)).sort(),["ciphertext","expires"]);
+  assert.ok(draftExpiry(name) > Date.now());
+  for (const value of [identity.id,identity.consent.nonce,identity.consent.awardId,identity.consent.signature]) {
+    assert.ok(!raw.includes(value));
+  }
+  const reopened = tab();
+  assert.deepEqual((await reopened.load()).attempt,identity);
+  await reopened.save(data("Updated draft"));
+  assert.deepEqual((await tab().load()).attempt,identity);
+  reopened.clear();
+  assert.equal(draftExpiry(name),null);
+  const interrupted = reopened.save(data("Signing"),identity);
+  reopened.clear();
+  await assert.rejects(interrupted,/draft changed while saving/);
+  assert.equal(draftExpiry(name),null);
+  await reopened.save(data("Next report"));
+  assert.equal((await tab().load()).attempt,undefined);
+});
+
 test("startup cleans expired drafts even when their programs have closed", t => {
   const storage = device(t);
   const expired = JSON.stringify({expires:Date.now()-1,ciphertext:"sealed"});
@@ -86,6 +117,8 @@ test("startup cleans expired drafts even when their programs have closed", t => 
   storage.setItem(c,fresh);
   storage.setItem(d,expired);
   storage.setItem("other",expired);
+  assert.equal(draftExpiry(a),null);
+  assert.equal(draftExpiry(b),0);
   purgeExpiredDrafts();
   assert.equal(storage.getItem(a),null);
   assert.equal(storage.getItem(b),"malformed");

@@ -111,7 +111,7 @@ test("a signed report survives rotation, review, remediation, payout eligibility
   });
 
   await t.test("separate signed notes are available only to the intended pair", async()=>{
-    const decision = (state,revision) => updateReport(next.address,id,"decision",{state,revision},rotated);
+    const decision = (state,revision) => updateReport(next.address,id,"decision",{state,revision},rotated,rpcFor(rotated));
     await assert.rejects(decision("In review",1),{status:409});
     await decision("In review",2);
     const note = async (body,target) => addNote(next.address,rotated,id,{kind:body.kind,ciphertext:

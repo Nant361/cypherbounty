@@ -1,9 +1,10 @@
-import { decodeFunctionData, isAddressEqual, keccak256, parseEventLogs, type Address, type Hex, type TransactionReceipt } from "viem";
+import { createPublicClient, decodeFunctionData, http, isAddressEqual, keccak256, parseEventLogs,
+  type Address, type Hex, type Transaction, type TransactionReceipt } from "viem";
 import { bscTestnet } from "viem/chains";
 import type { createEscrow } from "@chain/src/escrow";
-import { createReceiptReader } from "@chain/src/history";
+import { createReceiptReader, dataSeedUrl, publicNodeUrl } from "@chain/src/history";
 import { assertWallet } from "./use-wallet";
-import { Notice } from "./api";
+import { Notice, walletFailure } from "./api";
 import { chain } from "@shared/network";
 import { escrowAt, operations, token, tokenAbi } from "@shared/program";
 import { checkWrappingCall, underlying, wrappingState } from "./wrapping";
@@ -45,24 +46,71 @@ export async function send(session: Session, request: Call) {
   }
   const gas = await chain.estimateGas({ ...request, account: session.account });
   const signer = await assertWallet(session.wallet);
-  return session.wallet.sendTransaction({
-    chain: bscTestnet, account: signer, to: request.to, data: request.data, gas: gas * 13n / 10n + 10_000n,
-  });
+  let hash: Hex;
+  try {
+    hash = await session.wallet.sendTransaction({
+      chain: bscTestnet, account: signer, to: request.to, data: request.data, gas: gas * 13n / 10n + 10_000n,
+    });
+  } catch (err) {
+    if (walletFailure(err)) throw err;
+    throw new Notice("The wallet didn’t return a hash. Check your wallet activity before sending again.");
+  }
+  if (typeof hash !== "string" || !/^0x[0-9a-f]{64}$/i.test(hash)) {
+    throw new Notice("The wallet returned an invalid hash. Check your wallet activity before sending again.");
+  }
+  return hash.toLowerCase() as Hex;
 }
 
 const readReceipt = createReceiptReader();
-export async function waitForReceipt(hash: Hex, recovering = false) {
+const transactionReaders = [publicNodeUrl, dataSeedUrl].map(url => createPublicClient({
+  chain: bscTestnet, transport: http(url, { timeout: 4000, retryCount: 0 }),
+}));
+
+// A successful RPC null skips viem's transport fallback. The other provider
+// can still have the original mempool entry or an older confirmed transaction.
+export async function readTransaction(hash: Hex) {
+  for (const client of transactionReaders) {
+    const tx = await client.getTransaction({ hash }).catch(() => null);
+    if (tx?.hash === hash && (tx.chainId === undefined || tx.chainId === bscTestnet.id)) return tx;
+  }
+}
+
+export async function waitForReceipt(hash: Hex, recovering = false, onOriginal?: (tx: Transaction) => void) {
   // A provider can answer null for an older receipt without triggering viem's
   // transport fallback. Look up saved transactions on both providers first.
   if (recovering) {
     const receipt = await readReceipt(hash).catch(() => null);
-    if (receipt && await chain.getBlockNumber() >= receipt.blockNumber + 2n) {
-      const block = await chain.getBlock({ blockNumber: receipt.blockNumber });
-      if (block.hash !== receipt.blockHash) throw new Notice("This receipt is no longer on the current chain.");
-      return receipt;
+    if (!receipt) {
+      if (onOriginal) {
+        const original = await readTransaction(hash);
+        if (original) onOriginal(original);
+      }
+      throw new Notice("No receipt found yet. Check the hash on BscScan or look for a replacement in your wallet.");
+    }
+    const [network, tip] = await Promise.all([chain.getChainId(), chain.getBlockNumber()]);
+    if (network !== bscTestnet.id) throw new Notice("Could not verify the receipt on BSC Testnet.");
+    if (tip < receipt.blockNumber + 2n) {
+      throw new Notice("Waiting for three confirmations. Check this transaction again in a moment.");
+    }
+    const block = await chain.getBlock({ blockNumber: receipt.blockNumber });
+    if (block.hash !== receipt.blockHash || block.number !== receipt.blockNumber) {
+      throw new Notice("This receipt is no longer on the current chain. Check again in a moment.");
+    }
+    return receipt;
+  }
+  // Capture the original nonce while the transaction is still visible in
+  // the mempool. A speed-up can make the old hash disappear from both RPCs.
+  if (onOriginal) {
+    const mined = await chain.getTransactionReceipt({ hash }).catch(() => null);
+    if (!mined || await chain.getBlockNumber().catch(() => 0n) < mined.blockNumber + 2n) {
+      const original = await readTransaction(hash);
+      if (original) onOriginal(original);
     }
   }
-  return chain.waitForTransactionReceipt({ hash, confirmations: 3, timeout: 90_000 });
+  return chain.waitForTransactionReceipt({
+    hash, confirmations: 3, timeout: 90_000,
+    onReplaced: ({ replacedTransaction }) => onOriginal?.(replacedTransaction),
+  });
 }
 export function settlement(receipt: TransactionReceipt, expected: bigint, address: Address) {
   const escrow = escrowAt(address);

@@ -148,13 +148,22 @@ export async function reports(wallet: Address, view: string | null, project = sa
   return json(result.rows);
 }
 
-export async function updateReport(wallet: Address, reportId: string, action: string, data: unknown, project = sandbox) {
+export async function updateReport(wallet: Address, reportId: string, action: string, data: unknown, project = sandbox, rpc = chain) {
   const { triager, address: vault } = project;
   const id = z.uuid().parse(reportId);
   if (action === "decision") {
     if (wallet !== triager) throw new Problem(403, "Only the assigned triager can review reports.");
-    const { state, revision } = z.strictObject({ state: z.enum(["In review", "Accepted", "Rejected", "Duplicate"]),
+    const { state, revision, withoutReward } = z.strictObject({ state: z.enum(["In review", "Accepted", "Rejected", "Duplicate"]),
+      withoutReward: z.boolean().optional(),
       revision: z.number().int().positive().optional() }).parse(data);
+    if (state === "Accepted") {
+      const latest = await snapshot(project, rpc).catch(() => {
+        throw new Problem(503, "Could not verify the reservation deadline. Retry before accepting.");
+      });
+      if (reviewOpen(latest) === Boolean(withoutReward)) {
+        throw new Problem(409, "The reservation window changed. Review the updated terms before accepting.");
+      }
+    }
     const result = await db.query(
       `WITH changed AS (UPDATE reports SET state=$1, updated_at=now(), revision=revision+1
        WHERE vault=$2 AND id=$3 AND triager=$4 AND author<>$4 AND state=$5 AND review_epoch=$6
@@ -170,7 +179,7 @@ export async function updateReport(wallet: Address, reportId: string, action: st
   if (action === "consent") {
     const signed = consent.parse(data);
     await verifyConsent(wallet, signed, vault);
-    if (!reviewOpen(await snapshot(project))) throw new Problem(409, "The review window has ended.");
+    if (!reviewOpen(await snapshot(project, rpc))) throw new Problem(409, "The review window has ended.");
     const result = await db.query(
       `UPDATE reports SET consent_nonce=$1, deadline=$2, signature=$3, updated_at=now()
         WHERE vault=$4 AND id=$5 AND author=$6 AND award_id=$7 AND deadline<=extract(epoch FROM now())

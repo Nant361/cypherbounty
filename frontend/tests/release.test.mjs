@@ -99,9 +99,19 @@ test("public activity survives an unavailable program RPC while the private work
   await page.getByText("Settled",{exact:true}).waitFor();
   await page.getByText("Refund",{exact:true}).waitFor();
   down = true;
-  await page.goto(origin+path+"/workspace");
-  await page.getByText(/Could not confirm the current triager/).waitFor();
-  assert.equal(await button(page,"Sign in").count(),0);
+  for(const [suffix,title] of [["workspace","Workspace"],["reports","My reports"],["rewards","Rewards"],["submit","Submit report"]]) {
+    await page.goto(origin+path+"/"+suffix);
+    await page.getByText(/Could not confirm the current triager/).waitFor();
+    await page.getByRole("heading",{name:title,exact:true}).waitFor();
+    const selector = page.getByRole("combobox",{name:"Program",exact:true});
+    await selector.waitFor();
+    assert.equal(await selector.inputValue(),relay.vault);
+    assert.equal(await link(page,"All programs").getAttribute("href"),"/programs");
+    assert.equal(await link(page,"View program").getAttribute("href"),path);
+    assert.equal(await button(page,"Sign in").count(),0);
+    await page.setViewportSize({width:320,height:820});
+    await layout(page);
+  }
   assert.deepEqual(privateRequests,[]);
 });
 

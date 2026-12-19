@@ -38,6 +38,11 @@ test("public intake explains sponsor approval and allows a fresh check before wa
   assert.equal(await link(page,"Submit report").count(),0);
   await page.setViewportSize({width:390,height:844});
   await layout(page);
+  await link(page.locator(".banner"),"View address on BscScan").focus();
+  await page.keyboard.press("Tab");
+  assert.ok(await button(page,"Check again").evaluate(button=>button.matches(":focus")));
+  await page.keyboard.press("Tab");
+  assert.ok(await button(page,"Overview").evaluate(button=>button.matches(":focus")));
   await screenshot(page,"waiting-for-sponsor");
   keyApproved = true;
   await button(page,"Check again").click();
@@ -52,9 +57,10 @@ test("both live escrows have distinct public policy, activity and scoped navigat
   const project = page.locator(".program-item").filter({hasText:lab.policy.title});
   await project.waitFor();
   await page.locator("input[type=search]").fill(lab.policy.scope[0]);
-  assert.equal(await project.getAttribute("href"),base);
+  const listQuery = "?" + new URLSearchParams({q:lab.policy.scope[0]});
+  assert.equal(await project.getAttribute("href"),base+listQuery);
   await project.click();
-  await page.waitForURL(origin+base);
+  await page.waitForURL(origin+base+listQuery);
   await page.getByRole("heading",{name:lab.policy.title,exact:true}).waitFor();
   const nav = page.getByRole("navigation",{name:"Main"});
   await button(nav,"Researchers").click();
@@ -62,11 +68,16 @@ test("both live escrows have distinct public policy, activity and scoped navigat
   assert.equal(await link(nav,"Rewards").getAttribute("href"),base+"/rewards");
   await button(nav,"Projects").click();
   assert.equal(await link(nav,"Workspace").getAttribute("href"),base+"/workspace");
+  await nav.getByText(short(lab.vault),{exact:true}).waitFor();
+  await nav.getByText(lab.policy.title,{exact:true}).waitFor();
   assert.equal(await link(nav,"Create program").getAttribute("href"),"/programs/new");
   await page.keyboard.press("Escape");
   await button(page,"View scope").click();
   for(const item of lab.policy.scope)await page.locator(".tab-body").getByText(item,{exact:true}).waitFor();
   await button(page,"Rules").click();
+  await page.locator(".tab-body").getByText(lab.policy.rules,{exact:true}).waitFor();
+  assert.equal(new URL(page.url()).searchParams.get("tab"),"rules");
+  await page.reload();
   await page.locator(".tab-body").getByText(lab.policy.rules,{exact:true}).waitFor();
   await page.getByText(lab.policyHash,{exact:true}).waitFor();
   assert.equal(await link(page,"View deployment on BscScan").getAttribute("href"),
@@ -75,6 +86,7 @@ test("both live escrows have distinct public policy, activity and scoped navigat
   await layout(page); await accessible(page);
   await page.setViewportSize({width:1280,height:900});
   await button(page,"Onchain activity").click();
+  assert.equal(new URL(page.url()).searchParams.get("tab"),"activity");
   const events = page.locator(".tab-body .items a");
   await events.nth(3).waitFor();
   const links = await events.evaluateAll(items=>items.map(el=>el.href.split("/").pop()));
@@ -96,6 +108,8 @@ test("both live escrows have distinct public policy, activity and scoped navigat
   await button(page,"Overview").click();
   await link(page,"All programs").click();
   await project.waitFor();
+  assert.equal(await page.locator("input[type=search]").inputValue(),lab.policy.scope[0]);
+  assert.equal(new URL(page.url()).search,listQuery);
 });
 
 test("Lab stays selected through Home and mobile navigation until an explicit Sandbox route",async t=>{

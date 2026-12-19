@@ -12,11 +12,12 @@ export function useCatalog(enabled = true) {
     refetchInterval: 60_000, staleTime: 0 });
 }
 
-export function useProgram(initial?: Program, item?: Project) {
+export function useProgram(initial?: Program, item?: Project, read?: (project: Project, signal: AbortSignal) => Promise<Program>) {
   const selected = useProject();
   const project = item ?? selected;
   return useQuery({
-    queryKey: ["program", project.address], queryFn: () => api<Program>(programApi(project)), initialData: initial,
+    queryKey: ["program", project.address], initialData: initial,
+    queryFn: read ? ({ signal }) => read(project,signal) : () => api<Program>(programApi(project)),
     refetchInterval: query => query.state.data?.pending ? 6000 : 30_000,
     staleTime: 10_000,
   });

@@ -26,6 +26,7 @@ test("local SIWE session checks, private views, single-use challenge and logout"
   const challenge = "/api/auth/nonce", verify = "/api/auth/verify";
   const data = { address: account.address };
   assert.equal((await query()).status(), 401);
+  assert.equal((await client.get("/api/dashboard",{headers})).status(),401);
   assert.equal((await client.post(challenge, { data, headers: { Origin: "http://localhost:3097" } })).status(), 403);
   assert.equal((await client.post(challenge, { data: "invalid content type" })).status(), 415);
   const response = await client.post(challenge, { data });
@@ -56,6 +57,10 @@ test("local SIWE session checks, private views, single-use challenge and logout"
   assert.equal(mine.status(), 200);
   assert.match(mine.headers()["cache-control"], /no-store/);
   assert.deepEqual(await mine.json(), []);
+  const dashboard = await client.get("/api/dashboard",{headers});
+  assert.match(dashboard.headers()["cache-control"],/no-store/);
+  assert.deepEqual(await dashboard.json(),[]);
+  assert.equal((await client.get("/api/dashboard",{headers:{"x-cb-account":other.address}})).status(),401);
   assert.deepEqual(await (await client.get(scoped+"/reports?view=mine",{headers})).json(),[]);
   assert.equal((await client.post("/api/programs",{headers,data:{owner:account.address}})).status(),400);
   assert.equal((await client.post(scoped+"/receipts",{headers,data:{outcome:"Paid"}})).status(),400);

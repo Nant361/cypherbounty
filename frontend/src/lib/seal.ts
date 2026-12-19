@@ -1,6 +1,6 @@
 import { createMessage, decrypt, decryptKey, encrypt, generateKey, readKey, readMessage,
   readPrivateKey, type PrivateKey } from "openpgp";
-import { verifyMessage, type Address } from "viem";
+import { verifyMessage, type Address, type Hex } from "viem";
 import { z } from "zod";
 import { Notice } from "./api";
 import { evidence } from "./evidence";
@@ -24,13 +24,24 @@ const draftFields = z.strictObject({
   description: z.string().max(6000), expected: z.string().max(2000), files: evidence.optional(),
 });
 export type DraftFields = z.infer<typeof draftFields>;
+const submissionAttempt = z.strictObject({
+  id: z.uuid(),
+  consent: z.strictObject({
+    awardId: z.string().regex(/^0x[0-9a-f]{64}$/).transform(value => value as Hex),
+    nonce: z.string().regex(/^[1-9][0-9]{0,77}$/),
+    deadline: z.number().int().positive(),
+    signature: z.string().regex(/^0x[0-9a-fA-F]{130}$/).transform(value => value as Hex),
+  }),
+});
+export type SubmissionAttempt = z.infer<typeof submissionAttempt>;
 const draft = z.strictObject({
   purpose: z.literal("report-draft-v1"), storage: z.string(), expires: z.number().int(),
-  reviewer: z.string(), fields: draftFields,
+  reviewer: z.string(), fields: draftFields, attempt: submissionAttempt.optional(),
 });
 
-export async function sealDraft(storage: string, reviewer: string, expires: number, input: unknown, key: PrivateKey) {
-  const text = JSON.stringify({ purpose: "report-draft-v1", storage, expires, reviewer, fields: draftFields.parse(input) });
+export async function sealDraft(storage: string, reviewer: string, expires: number, input: unknown, key: PrivateKey,
+  attempt?: SubmissionAttempt) {
+  const text = JSON.stringify(draft.parse({ purpose: "report-draft-v1", storage, expires, reviewer, fields: input, attempt }));
   return encrypt({ message: await createMessage({text}), signingKeys: key, encryptionKeys: key.toPublic(), format: "armored" });
 }
 

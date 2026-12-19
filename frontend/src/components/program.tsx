@@ -1,12 +1,13 @@
 "use client";
 import Image from "next/image";
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowRight, ArrowUpRight, CodeXml, Laptop, LockKeyhole, Plus, RefreshCw, ShieldCheck } from "lucide-react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { parseAmount } from "@chain/src/input";
 import { days, explorer, programApi, programPath, sandbox, short, type Activity, type Program, type Project } from "@shared/program";
 import { useCatalog, useProgram, useProject } from "@/lib/use-program";
+import { programSearch, replaceProgramView, useProgramLocation } from "@/lib/program-location";
 import type { Publication } from "@shared/correspondence";
 import { api } from "@/lib/api";
 import { useIdentity } from "./wallet";
@@ -97,6 +98,7 @@ function ActivityList() {
   </section>;
 }
 const tabs = ["Overview", "Scope", "Rules", "Onchain activity"] as const;
+const tabNames = { Overview: "", Scope: "scope", Rules: "rules", "Onchain activity": "activity" };
 
 function Disclosures() {
   const project = useProject();
@@ -116,7 +118,9 @@ function Disclosures() {
 function Info({ confirmed }: { confirmed: boolean }) {
   const project = useProject();
   const demo = project.address === sandbox.address;
-  const [tab, setTab] = useState<typeof tabs[number]>("Overview");
+  const view = useProgramLocation();
+  const tab = tabs.find(item => tabNames[item] === view.tab) ?? "Overview";
+  const setTab = (item: typeof tabs[number]) => replaceProgramView({ ...view, tab: tabNames[item] });
   return <div className="info-column">
     <nav className="tabs" aria-label="Program details">
       {tabs.map(item => <button key={item} onClick={() => setTab(item)} aria-pressed={item === tab}>
@@ -192,9 +196,10 @@ function Info({ confirmed }: { confirmed: boolean }) {
 
 export function ProgramDetail({ initial }: { initial?: Program }) {
   const project = useProject();
+  const view = useProgramLocation();
   const { data, error, refetch, isFetching } = useProgram(initial);
   return <>
-    <Back href="/programs">All programs</Back>
+    <Back href={"/programs" + programSearch({ ...view, tab:"" })}>All programs</Back>
     <section className={"banner" + (project.address === sandbox.address ? "" : " registered")} aria-labelledby="program">
       <div className="landscape">
         <Image src="/escrow.png" alt="" fill quality={90} sizes="(max-width: 700px) 165vw, (max-width: 960px) 900px, 1280px"
@@ -210,52 +215,116 @@ export function ProgramDetail({ initial }: { initial?: Program }) {
       </div>
     </section>
     {error && <Retry retry={refetch} text="Could not verify the current status. You can still review the terms and activity."/>}
-    <div className="columns"><Info confirmed={!!data && !error}/>
+    <div className={"columns " + catalog.details}>
       <Summary unavailable={!!error} program={error ? undefined : data} checking={isFetching} refresh={refetch}/>
+      <Info confirmed={!!data && !error}/>
     </div>
     <div className="mobile-facts"><Facts program={data}/></div>
   </>;
 }
 
-function ProgramItem({ project }: { project: Project }) {
-  const { data, error, refetch } = useProgram(undefined, project);
+type Row = { project: Project; search: string };
+
+function ProgramItem({ project, search, read }: Row & { read: ReadStatus }) {
+  const { data, error, refetch } = useProgram(undefined, project, read);
+  return <ProgramRow project={project} search={search} data={data} retry={error ? refetch : undefined}/>;
+}
+
+function ProgramRow({ project, search, data, retry }: Row & { data?: Program; retry?: () => void }) {
   const { account } = useIdentity();
   const current = data?.project ?? project;
   const role = current.owner === account ? "Sponsor" : current.triager === account ? "Triager" :
     account && current.nominee === account ? "Nominee" : null;
   return <li>
-    <Link className={"item program-item " + catalog.row} href={programPath(project)}>
+    <Link className={"item program-item " + catalog.row} href={programPath(project) + search}>
       <span className="grow"><strong>{project.title}</strong>
         <small><code>{short(project.address)}</code> · V{project.version ?? 1}{role && " · " + role}</small></span>
       <span className={catalog.terms}>
         <span className={catalog.reward}><span className={catalog.prefix}>Up to </span>{project.cap} cUSDCMock</span>
-        {error ? <span className="muted">Unavailable</span> : <Phase program={data} project={current}/>}
+        {retry ? <span className="muted">Unavailable</span> : <Phase program={data} project={current}/>}
       </span>
       <ArrowRight size={18} aria-hidden/>
     </Link>
-    {error && <Retry retry={refetch}/>}
+    {retry && <Retry retry={retry}/>}
   </li>;
 }
 
-// Only visible rows poll the chain. Filtering and sorting use the full registry.
 const pageSize = 8;
+type ReadStatus = (project: Project, signal: AbortSignal) => Promise<Program>;
+
+// Cancel obsolete queued reads before touching the cache. Once a read starts,
+// a newly visible row can reuse it even if the original filter went away.
+function statusReader(cache: ReturnType<typeof useQueryClient>): ReadStatus {
+  const waiting: Array<() => void> = [];
+  let active = 0;
+  return async (project, signal) => {
+    if (active < pageSize) active++;
+    else await new Promise<void>(resolve => waiting.push(resolve));
+    try {
+      signal.throwIfAborted();
+      return await cache.fetchQuery({
+        queryKey: ["catalog-status",project.address],
+        queryFn: () => api<Program>(programApi(project),undefined,undefined,AbortSignal.timeout(20_000)),
+        staleTime: 5000, gcTime: 10_000,
+      });
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else active--;
+    }
+  };
+}
+
+// Only visible rows poll by default. The explicit Open filter checks the full
+// registry in page-sized batches, sharing recent and in-flight status reads.
+function useOpenPrograms(projects: Project[] | undefined, enabled: boolean, read: ReadStatus) {
+  return useQuery({
+    queryKey: ["open-programs",enabled ? projects?.map(p => p.address) : null],
+    enabled: enabled && !!projects,
+    refetchInterval: 30_000,
+    queryFn: async ({ signal }) => {
+      const statuses: Record<string,Program | undefined> = {};
+      const all = projects ?? [];
+      for (let start = 0; start < all.length; start += pageSize) {
+        signal.throwIfAborted();
+        await Promise.all(all.slice(start,start + pageSize).map(async project => {
+          statuses[project.address] = await read(project,signal).catch(() => undefined);
+        }));
+      }
+      return statuses;
+    },
+  });
+}
+
+const mineKey = "cb-catalog:97:mine";
 export function Catalog() {
-  const { account } = useIdentity();
+  const { account, isReconnecting } = useIdentity();
   const { data, error, refetch, isFetching } = useCatalog();
-  const [query, setQuery] = useState("");
-  const [mineFor, setMineFor] = useState<typeof account>();
-  const mine = !!account && mineFor === account;
-  if (mineFor && !mine) setMineFor(undefined);
-  const [version, setVersion] = useState("");
-  const [sort, setSort] = useState("registry");
-  const [page, setPage] = useState(0);
+  const view = useProgramLocation();
+  const { query,version,sort,page,open } = view;
+  const [mineFor,setMineFor] = useState(() => {
+    try { return sessionStorage.getItem(mineKey); } catch { return null; }
+  });
+  const mine = view.mine && !!account && mineFor === account;
+  useEffect(() => {
+    if (view.mine && !mine && !isReconnecting) replaceProgramView({ ...view, mine:false, page:0 });
+  }, [view,mine,isReconnecting]);
+  const cache = useQueryClient();
+  const [read] = useState(() => statusReader(cache));
+  const statuses = useOpenPrograms(data,open && !error,read);
   const list = useRef<HTMLUListElement>(null);
   if (error) return <ExampleCatalog retry={refetch} busy={isFetching}/>;
   const keyword = query.trim().toLowerCase();
-  const results = (data ?? []).filter(p =>
+  const matches = (data ?? []).filter(p =>
     (!version || String(p.version ?? 1) === version) &&
     (!mine || p.owner === account || p.triager === account || p.nominee === account) &&
     [p.title, p.address, ...p.scope].some(s => s.toLowerCase().includes(keyword)));
+  const checking = open && !statuses.data;
+  const incomplete = open && !!statuses.data && matches.some(p => !statuses.data[p.address]);
+  const results = open ? matches.filter(project => {
+    const status = statuses.data?.[project.address];
+    return status && !intake(status,status.project ?? project);
+  }) : matches;
   if (sort === "reward") results.sort((a,b) => {
     const left = parseAmount(a.cap), right = parseAmount(b.cap);
     return left > right ? -1 : left < right ? 1 : 0;
@@ -263,16 +332,16 @@ export function Catalog() {
   const pages = Math.ceil(results.length / pageSize);
   const index = Math.max(0, Math.min(page, pages - 1));
   const start = index * pageSize;
+  const search = programSearch({ ...view, mine, page:index, tab:"" });
+  function update(change: Partial<typeof view>) {
+    replaceProgramView({ ...view, mine, page:0, tab:"", ...change });
+  }
   function changePage(next: number) {
-    setPage(next);
+    update({ page:next });
     requestAnimationFrame(() => list.current?.querySelector("a")?.focus());
   }
   function clear() {
-    setPage(0);
-    setMineFor(undefined);
-    setQuery("");
-    setVersion("");
-    setSort("registry");
+    update({ query:"", version:"", sort:"registry", open:false, mine:false });
   }
   return <div className="page stack">
     <div className="between"><h1>Programs</h1>
@@ -280,30 +349,40 @@ export function Catalog() {
     </div>
     <p>Compare reward limits on BSC Testnet. Open a program to check its scope and rules.</p>
     <div className={catalog.filters}>
-      <label>Find a program<input type="search" placeholder="Name, escrow address or scope"
-        value={query} onChange={event => { setPage(0); setQuery(event.target.value); }}/></label>
-      <label>Version<select value={version} onChange={event => { setPage(0); setVersion(event.target.value); }}>
+      <label>Find a program<input type="search" maxLength={120} placeholder="Name, escrow address or scope"
+        value={query} onChange={event => update({ query:event.target.value })}/></label>
+      <label>Version<select value={version} onChange={event => update({ version:event.target.value })}>
         <option value="">All</option><option value="1">V1</option><option value="2">V2</option>
       </select></label>
-      <label>Sort by<select value={sort} onChange={event => { setPage(0); setSort(event.target.value); }}>
+      <label>Sort by<select value={sort} onChange={event => update({ sort:event.target.value })}>
         <option value="registry">Registry order</option><option value="reward">Highest reward</option>
       </select></label>
     </div>
     <div className={"between " + catalog.summary}>
       <div className="row">
-        <p role="status">{data ? results.length + (results.length === 1 ? " program" : " programs") : "Loading programs…"}</p>
-        {(query || version || mine || sort !== "registry") && <button className="link" onClick={clear}>Clear filters</button>}
+        <label className="check"><input type="checkbox" checked={open} onChange={event => update({ open:event.target.checked })}/>
+          Open only</label>
+        <p role="status">{!data ? "Loading programs…" : checking ? "Checking intake…" :
+          results.length + (results.length === 1 ? " program" : " programs")}</p>
+        {(query || version || mine || open || sort !== "registry") && <button className="link" onClick={clear}>Clear filters</button>}
       </div>
-      {account && <button className="btn secondary" aria-pressed={mine} onClick={() => { setPage(0); setMineFor(mine ? undefined : account); }}>
+      {account && <button className="btn secondary" aria-pressed={mine} onClick={() => {
+        setMineFor(account);
+        try { sessionStorage.setItem(mineKey,account); } catch { /* Keep filtering available in memory. */ }
+        update({ mine:!mine });
+      }}>
         {mine ? "Show all programs" : "My programs"}</button>}
     </div>
-    {data && (results.length ? <>
+    {incomplete && <Retry retry={statuses.refetch} text="Some programs couldn’t be checked. Only confirmed open programs are shown."/>}
+    {data && !checking && (results.length ? <>
       <div className={"items catalog " + catalog.directory}>
         <div className={catalog.columns} aria-hidden>
           <span>Program</span><span>Maximum reward</span><span>Status</span>
         </div>
         <ul ref={list} className={catalog.list}>
-          {results.slice(start, start + pageSize).map(p => <ProgramItem key={p.address} project={p}/>)}
+          {results.slice(start, start + pageSize).map(p => open ?
+            <ProgramRow key={p.address} project={p} search={search} data={statuses.data?.[p.address]}/> :
+            <ProgramItem key={p.address} project={p} search={search} read={read}/>)}
         </ul>
       </div>
       {pages > 1 && <nav className="between" aria-label="Program pages">
@@ -312,6 +391,7 @@ export function Catalog() {
         <button className="btn secondary" disabled={index + 1 === pages} onClick={() => changePage(index + 1)}>Next</button>
       </nav>}
     </> : <Empty title="No matching programs">
-      {mine ? "This wallet has no matching sponsor or triager assignments." : "Try another name, escrow address, scope or version."}</Empty>)}
+      {open ? "Clear Open only to include programs that aren’t accepting reports." :
+        mine ? "This wallet has no matching sponsor or triager assignments." : "Try another name, escrow address, scope or version."}</Empty>)}
   </div>;
 }

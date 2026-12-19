@@ -58,13 +58,32 @@ test("idempotent upload, role isolation, rate limits and concurrent decisions in
   assert.equal((await list(unrelated.address,"mine")).length,0);
   assert.equal((await list(owner,"funding")).length,0);
   await assert.rejects(list(owner,"inbox"),{status:403});
-  const decide = (role,state) => updateReport(role,id,"decision",{state});
+  const decide = (role,state) => updateReport(role,id,"decision",{state},testProgram(sandbox),rpcFor(sandbox));
+  const { dashboard } = await import("../../backend/server/dashboard.ts");
+  assert.deepEqual(await (await dashboard(unrelated.address)).json(),[]);
+  const [group] = await (await dashboard(wallet)).json();
+  assert.equal(group.project.address,sandbox.address);
+  assert.deepEqual(group.reports,[{id,state:"Submitted",needsHandoff:false,consentDeadline:deadline}]);
   await assert.rejects(decide(owner,"In review"),{status:403});
   await assert.rejects(decide(triager,"Accepted"),{status:409});
   const race = await Promise.allSettled([decide(triager,"In review"),decide(triager,"In review")]);
   assert.equal(race.filter(r=>r.status==="fulfilled").length,1);
   assert.equal(race.find(r=>r.status==="rejected").reason.status,409);
-  await decide(triager,"Accepted");
+  const atCutoff = rpcFor(sandbox);
+  atCutoff.multicall = async args => {
+    const values = await rpcFor(sandbox).multicall(args);
+    values[3] = 2;
+    values[6] = 123n;
+    return values;
+  };
+  const accept = (rpc,withoutReward) => updateReport(triager,id,"decision",
+    {state:"Accepted",withoutReward},testProgram(sandbox),rpc);
+  await assert.rejects(accept(atCutoff,false),{status:409});
+  await assert.rejects(accept(rpcFor(sandbox),true),{status:409});
+  await assert.rejects(accept({...atCutoff,getBlock:async()=>{throw Error();}},true),{status:503});
+  assert.equal((await list(wallet,"mine"))[0].state,"In review");
+  await accept(atCutoff,true);
+  assert.equal((await (await dashboard(wallet)).json())[0].reports[0].awardId,awardId);
   await assert.rejects(decide(triager,"Rejected"),{status:409});
   for (const [address,view] of [[owner,"funding"],[wallet,"rewards"]]) {
     const [row] = await list(address,view);
@@ -151,6 +170,22 @@ test("idempotent upload, role isolation, rate limits and concurrent decisions in
       assert.equal((await list(wallet,"rewards"))[0].paymentHash,paid.transactionHash);
       assert.equal((await list(sandbox.owner,"funding"))[0].paymentHash,paid.transactionHash);
       assert.deepEqual(await second(wallet,"rewards"),[]);
+    });
+    await t.test("dashboard groups the same author across vaults without exposing keys or signatures",async()=>{
+      const secondId = randomUUID();
+      await register(wallet,{...entry,signature:await account.signMessage({
+        message:keyStatement(wallet,author.publicKey.getFingerprint(),newVault)})},project);
+      await db.query(
+        `INSERT INTO reports(id,vault,author,triager,ciphertext,award_id,consent_nonce,deadline,signature)
+         VALUES($1,$2,$3,$4,'fixture',$5,'1',$6,'fixture')`,
+        [secondId,newVault,wallet,unrelated.address,awardId,deadline]);
+      const groups = await (await dashboard(wallet)).json();
+      assert.equal(groups.length,2);
+      const byVault = new Map(groups.map(item=>[item.project.address,item.reports]));
+      assert.deepEqual(byVault.get(newVault),[{id:secondId,state:"Submitted",consentDeadline:deadline,needsHandoff:false}]);
+      assert.deepEqual(byVault.get(sandbox.address),[{id,state:"Accepted",awardId,consentDeadline:deadline,needsHandoff:false}]);
+      assert.deepEqual(await (await dashboard(unrelated.address)).json(),[]);
+      assert.deepEqual(await (await dashboard(owner)).json(),[]);
     });
   });
 });

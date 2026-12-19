@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { encodeFunctionData, isAddressEqual, type Address, type Hex } from "viem";
@@ -14,19 +14,22 @@ import { Reputation } from "./escrow-tools";
 import { PaymentProgress } from "./payment-progress";
 import { ProgramSwitcher } from "./program-switcher";
 import { Dialog, Empty, Retry, USDC } from "./common";
-import { useReports } from "@/lib/use-reports";
+import { useLinkedReport, useReports } from "@/lib/use-reports";
 import { Reveal, Transactions, useActions, useAward } from "./transactions";
 import { AuthGate, type Session } from "./wallet";
 
-export function Amount({ label, value, onChange, cap, max }: {
+export function Amount({ label, value, onChange, cap, max, name, error }: {
+  name?: string; error?: string;
   label: string; value: string; onChange: (v: string) => void; cap?: string; max?: string | null;
 }) {
   return <div className="stack-tight">
     <label>{label}<span className="currency">
       <span className="unit"><USDC/>cUSDCMock</span>
       <input inputMode="decimal" autoComplete="off" placeholder="0.00" maxLength={21}
+        name={name} aria-invalid={error ? true : undefined} aria-describedby={error && name ? name+"-error" : undefined}
         aria-label={label} value={value} onChange={e => onChange(e.target.value)} required/>
     </span></label>
+    {error && <small id={name+"-error"} role="alert">{error}</small>}
     <div className="between"><small>Up to six decimal places{cap ? ". Maximum " + cap + " cUSDCMock." : "."}</small>
       {max && max !== "0" && <button type="button" className="link" onClick={() => onChange(max)}>Use max</button>}</div>
   </div>;
@@ -35,9 +38,15 @@ export function validAmount(value: string, cap?: string) {
   try { return (!cap || parseAmount(value) <= parseAmount(cap)) && parseAmount(value) > 0n; }
   catch { return false; }
 }
+export const ReservationDrafts = createContext<{
+  amounts: Record<string,string>; update: (key:string,value:string)=>void;
+} | null>(null);
 function Reserve({ id, researcher, report }: { id: Hex; researcher: Address; report?: Report }) {
   const { run, busy, program, session } = useActions();
-  const [value, setValue] = useState("");
+  const { amounts, update } = useContext(ReservationDrafts)!;
+  const key = report?.id ?? id + ":" + researcher;
+  const value = amounts[key] ?? "";
+  const setValue = (next:string) => update(key,next);
   const [review, setReview] = useState("");
   const valid = validAmount(value, program.cap);
   if (!reviewOpen(program)) return null;
@@ -126,21 +135,20 @@ function RewardItem({ id, researcher, sponsor, report, selected }: {
   </section>;
 }
 
-export function RewardList({ session, sponsor = false, selectedId }: {
-  session: Session; sponsor?: boolean; selectedId?: string;
+export function RewardList({ session, sponsor = false, selectedId, onShowAll }: {
+  session: Session; sponsor?: boolean; selectedId?: string; onShowAll?: () => void;
 }) {
   const reports = useReports(session, sponsor ? "funding" : "rewards");
   const cache = useQueryClient();
   const [checking,setChecking] = useState(false);
-  const [showAll,setShowAll] = useState(false);
-  const [linked] = useState(() => !sponsor && typeof window !== "undefined" && window.location.hash.startsWith("#report-") ?
-    window.location.hash.slice(8) : undefined);
-  const target = showAll ? undefined : selectedId ?? linked;
+  const linked = useLinkedReport(session.project,"rewards");
+  const target = sponsor ? selectedId : linked;
   function showAllRewards() {
+    onShowAll?.();
     if (!sponsor && window.location.hash.startsWith("#report-")) {
       window.history.replaceState(null, "", window.location.pathname + window.location.search);
+      window.dispatchEvent(new Event("hashchange"));
     }
-    setShowAll(true);
   }
   async function refresh() {
     setChecking(true);
@@ -157,6 +165,7 @@ export function RewardList({ session, sponsor = false, selectedId }: {
     <div className="between"><h2>{sponsor ? "Reward allocations" : "Your rewards"}</h2>
       <button className="link" onClick={refresh} disabled={checking || reports.isFetching}><RefreshCw size={15}/>Refresh</button>
     </div>
+    {sponsor && <Reveal kind="available" label="Available balance"/>}
     {target && !reports.isPending && !reports.error && <div className="between">
       <p role="status">{accepted.some(r => r.id === target) ? "Showing the selected report." :
         "This report has no visible reward in " + session.project.title + "."}</p>
@@ -175,7 +184,7 @@ export function RewardList({ session, sponsor = false, selectedId }: {
 }
 export function RewardsPage() {
   return <div className="page narrow stack">
-    <h1>Rewards</h1>
+    <div className="between"><h1>Rewards</h1><Link className="link" href="/dashboard">All my programs</Link></div>
     <ProgramSwitcher page="rewards"/>
     <AuthGate>{session => <Transactions session={session}>
       <Reveal kind="balance" label="Wallet balance" />

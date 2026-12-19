@@ -52,6 +52,8 @@ test("one V2 browser award passes through private review, revision, claim, opt-i
   const dir = await mkdtemp("v2-test-");
   let app,browser,report;
   const consent = Promise.withResolvers();
+  let signatures = 0;
+  const attempts = [];
   const errors = network.errors;
   try {
     app = await runApp(dir,network.url);
@@ -76,7 +78,10 @@ test("one V2 browser award passes through private review, revision, claim, opt-i
       page.on("request",req=>{
         if (req.method()!=="POST" || !req.url().startsWith(api+"/reports")) return;
         const body = req.postDataJSON();
-        if (req.url()===api+"/reports") report = {id:body.id,award:body.consent.awardId};
+        if (req.url()===api+"/reports") {
+          report = {id:body.id,award:body.consent.awardId};
+          attempts.push(report);
+        }
         for (const text of [title,summary,recommendation]) {
           if (JSON.stringify(body).includes(text) && !(body.action==="publish" && text===summary)) {
             errors.push("Unexpected plaintext in a report request");
@@ -88,6 +93,7 @@ test("one V2 browser award passes through private review, revision, claim, opt-i
       await injectWallet(page,wallet.address,logged(async(method,params)=>{
         if (method==="eth_sendTransaction") return network.send(wallet.address,params[0]);
         if (method==="eth_signTypedData_v4") {
+          signatures++;
           const data = JSON.parse(params[1]);
           assert.equal(wallet.address,author.address);
           assert.equal(getAddress(params[0]),author.address);
@@ -145,8 +151,33 @@ test("one V2 browser award passes through private review, revision, claim, opt-i
     const writer = await login(author);
     await writer.setViewportSize({width:390,height:844});
     await key(writer,author,true);
-    await writer.locator("[name=title]").fill(title);
     const draftName = "cipherbounty:draft:97:" + project.address + ":" + author.address;
+    await writer.locator("[name=title]").fill("Read-only local draft");
+    await writer.locator("[name=evidence]").setInputFiles({name:"local.txt",mimeType:"text/plain",buffer:Buffer.from("Local note")});
+    await writer.getByText(/Draft saved/).waitFor();
+    for (const status of [{keyRegistered:false},{phase:"Intake closed"}]) {
+      await writer.route(api,async route=>{
+        const response = await route.fetch();
+        await route.fulfill({response,json:{...await response.json(),...status}});
+      });
+      await writer.goto(origin+path+"/reports");
+      await link(writer,"Resume draft").click();
+      await key(writer,author);
+      await writer.getByText(/Read-only draft/).waitFor();
+      await writer.getByText(/Draft restored/).waitFor();
+      assert.equal(await writer.locator("[name=title]").inputValue(),"Read-only local draft");
+      assert.ok(!await writer.locator("[name=title]").isEditable());
+      await button(writer,"Download local.txt").waitFor();
+      assert.equal(await button(writer,"Encrypt & submit").count(),0);
+      await writer.unroute(api);
+    }
+    await button(writer,"Discard draft").click();
+    await button(writer.getByRole("dialog"),"Delete draft").click();
+    await writer.waitForFunction(name=>localStorage.getItem(name)===null,draftName);
+    assert.equal(attempts.length,0);
+    await writer.reload();
+    await key(writer,author);
+    await writer.locator("[name=title]").fill(title);
     const evidence = writer.locator("[name=evidence]");
     await evidence.setInputFiles({name:"invalid.dat",mimeType:"application/octet-stream",buffer:Buffer.from("Sample")});
     await writer.getByText(/Check the file type/).waitFor();
@@ -187,13 +218,55 @@ test("one V2 browser award passes through private review, revision, claim, opt-i
     await writer.locator("textarea[name=description]").fill("The local sandbox label was delayed.");
     await writer.locator("[name=expected]").fill("Display the latest status.");
     await writer.getByText(/Acceptance does not guarantee payment/).waitFor();
+    // Lose the request first, then the response after a real 201. No retry may
+    // issue another consent or invent a new identity, even across a reload.
+    await writer.route(api+"/reports",route=>route.abort("connectionfailed"),{times:1});
     await writer.getByRole("checkbox").check();
     await button(writer,"Encrypt & submit").click();
     await writer.getByText("Confirm reward consent in wallet…",{exact:true}).waitFor();
     await button(writer,"Lock").click();
     assert.ok(await writer.locator("[name=title]").isVisible());
     consent.resolve();
+    await writer.getByText(/No receipt found/).waitFor();
+    assert.equal(attempts.length,1);
+    assert.ok(!await writer.locator("[name=title]").isEditable());
+    await button(writer,"Download example.txt").waitFor();
+    assert.ok(!await evidence.isVisible());
+    await writer.reload();
+    await key(writer,author);
+    await writer.getByText(/No receipt found/).waitFor();
+    assert.ok(!await writer.locator("textarea[name=description]").isEditable());
+    assert.ok(await writer.locator("[name=severity]").isDisabled());
+    assert.equal(await button(writer,"Remove evidence").count(),0);
+    await button(writer,"Download example.txt").waitFor();
+    await writer.route(api+"/reports",async route=>{
+      const response = await route.fetch();
+      assert.equal(response.status(),201);
+      await writer.route(api+"/reports?view=mine",probe=>probe.abort("connectionfailed"),{times:1});
+      await route.abort("connectionfailed");
+    },{times:1});
+    await writer.getByRole("checkbox").check();
+    await button(writer,"Retry submission").click();
+    await button(writer,"Check submission").waitFor();
+    assert.ok(await button(writer,"Retry submission").isDisabled());
+    assert.ok(await button(writer,"Download example.txt").isEnabled());
+    assert.equal(attempts.length,2);
+    assert.deepEqual(attempts[0],attempts[1]);
+    // Intake closes before the researcher recovers the receipt. Deleting
+    // the confirmed local draft must not hide the successful delivery.
+    await writer.route(api,async route=>{
+      const response = await route.fetch();
+      await route.fulfill({response,json:{...await response.json(),phase:"Intake closed"}});
+    });
+    await writer.reload();
+    await writer.getByRole("heading",{name:"Saved draft"}).waitFor();
+    await writer.locator("[name=passphrase]").fill(pass(author));
+    await button(writer,"Unlock key").click();
     await writer.getByText("Report submitted",{exact:true}).waitFor();
+    await writer.unroute(api);
+    assert.equal(attempts.length,2);
+    assert.equal(signatures,1);
+    assert.equal((await db.query("SELECT count(*)::int AS count FROM reports")).rows[0].count,1);
     assert.equal(await writer.evaluate(name=>localStorage.getItem(name)===null,draftName),true);
     assert.equal(await link(writer,"View my reports").getAttribute("href"),path+"/reports#report-"+report.id);
     await screenshot(writer,"submission-receipt");
@@ -201,6 +274,7 @@ test("one V2 browser award passes through private review, revision, claim, opt-i
     await button(reviewer,"Refresh").click();
     await row(reviewer).click();
     await reviewer.getByText(title,{exact:true}).waitFor();
+    await button(reviewer,"Download example.txt").waitFor();
     await button(reviewer,"Start review").click();
     await button(reviewer,"Accept report").click();
     await reviewer.getByRole("dialog").getByText(title,{exact:true}).waitFor();
@@ -224,8 +298,9 @@ test("one V2 browser award passes through private review, revision, claim, opt-i
     }
     await button(owner,"Rewards").click();
     await sponsorReview();
-    await button(owner,"Review reward").click();
+    await button(owner,"Use suggested amount").click();
     await owner.locator('section[data-selected="true"]').getByText("Report "+report.id.slice(0,8)).waitFor();
+    assert.equal(await owner.getByLabel("Reward amount",{exact:true}).inputValue(),"70");
     async function reserve(amount,result) {
       await owner.getByLabel("Reward amount",{exact:true}).fill(amount);
       const count = network.receipts.size;

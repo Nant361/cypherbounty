@@ -1,5 +1,6 @@
 import type { NextRequest } from "next/server";
 import { authenticate } from "./auth";
+import { dashboard } from "./dashboard";
 import { publicSnapshot } from "./chain";
 import { checkDemo } from "./demo";
 import { indexedActivity } from "./indexer";
@@ -57,6 +58,7 @@ export async function GET(req: NextRequest, context: Context) {
       }
     }
     const wallet = await session(req, origin);
+    if (path.length === 1 && route === "dashboard") return await dashboard(wallet);
     if (route === "keys") return await keysFor(wallet, project);
     if (route === "reports") return await reports(wallet, req.nextUrl.searchParams.get("view"), project);
     if (parts[0] === "reports" && parts.length === 2) {

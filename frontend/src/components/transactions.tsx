@@ -2,18 +2,20 @@
 import { createContext, useContext, useState, useRef, useEffect, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleCheck, Eye, EyeOff, LockKeyhole, ExternalLink } from "lucide-react";
-import { isAddressEqual, parseEventLogs, zeroHash, type Address, type Hex } from "viem";
+import { isAddressEqual, keccak256, parseEventLogs, zeroHash, type Address, type Hex, type Transaction } from "viem";
 import { chain } from "@shared/network";
 import { underlying } from "@/lib/wrapping";
 import { display, escrowAt, explorer, programApi, short, statuses, token, tokenAbi, type Award, type Program } from "@shared/program";
 import { api, errorLabel, Notice } from "@/lib/api";
 import { revealError } from "@/lib/reveal-error";
 import timings from "@chain/relay-timings.json";
-import { send, waitForReceipt, withZama, settlement, type Call } from "@/lib/transactions";
+import { readTransaction, send, waitForReceipt, withZama, settlement, type Call } from "@/lib/transactions";
+import { parsePending, receiptOutcome, serializePending, withOriginal, type PendingTransaction } from "@/lib/receipt-recovery";
 import { useProgram, useProject } from "@/lib/use-program";
 import { useReports } from "@/lib/use-reports";
 import type { Session } from "./wallet";
 import { Retry } from "./common";
+import { GasBalance } from "./gas-balance";
 
 type WalletAction = {
   session: Session; program: Program; busy: boolean;
@@ -91,14 +93,34 @@ function PendingOperation({ pending, waiting }: { pending: Pending; waiting: boo
 }
 
 function savedReceipt(storageKey: string) {
-  try {
-    const saved = localStorage.getItem(storageKey);
-    if (!saved) return;
-    const [tx,id] = saved.split(":");
-    if (/^0x[a-f0-9]{64}$/.test(tx)) {
-      return { tx: tx as Hex, finish: id && /^\d{1,78}$/.test(id) ? BigInt(id) : undefined };
-    }
-  } catch { /* Storage is optional. Contract state is authoritative. */ }
+  try { return parsePending(localStorage.getItem(storageKey)); }
+  catch { /* Storage is optional. Contract state is authoritative. */ }
+}
+
+function Recovery({ pending, busy, retry, checked }: {
+  pending: PendingTransaction; busy: boolean; retry: (hash: string) => void; checked?: number;
+}) {
+  const [open, setOpen] = useState(false);
+  const [replacement, setReplacement] = useState("");
+  return <div className="stack-tight">
+    <div className="between">
+      <small>{pending.sentAt && <>Sent {new Date(pending.sentAt).toLocaleString()}. </>}
+        {checked && <>Last checked {new Date(checked).toLocaleTimeString()}. </>}
+        Other wallet actions are paused to prevent duplicate transactions.</small>
+      <button className="link" type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {open ? "Hide replacement" : "Sped up or cancelled?"}
+      </button>
+    </div>
+    {open && <form className="stack-tight" onSubmit={event => { event.preventDefault(); retry(replacement); }}>
+      <label>Replacement transaction hash
+        <input value={replacement} onChange={event => setReplacement(event.target.value)}
+          autoComplete="off" spellCheck={false} placeholder="0x…" required disabled={busy}/>
+      </label>
+      <small>In your wallet activity, find the confirmed transaction with {pending.nonce === undefined ?
+        "the same nonce as the original" : <>nonce <code>{pending.nonce}</code></>}. Checking won’t send anything.</small>
+      <button className="btn secondary" type="submit" disabled={busy}>Check replacement</button>
+    </form>}
+  </div>;
 }
 
 function savedLinks(key: string): Hex[] {
@@ -123,6 +145,7 @@ function WalletTransactions({ session, children }: { session: Session; children:
   const { project } = session;
   const storageKey = "cb-tx:" + project.address + ":" + session.account;
   const [waiting,setWaiting] = useState(() => savedReceipt(storageKey));
+  const [lastCheck,setLastCheck] = useState<number>();
   const [hash,setHash] = useState<Hex | undefined>(waiting?.tx);
   const historyKey = storageKey + ":history";
   const [links,setLinks] = useState(() => savedLinks(historyKey));
@@ -130,10 +153,11 @@ function WalletTransactions({ session, children }: { session: Session; children:
   const unsaved = links[0];
 
   async function refresh() {
+    void cache.invalidateQueries({ queryKey: ["gas", session.account] });
     await cache.invalidateQueries({ predicate: q => q.queryKey[1] === project.address &&
       ["program","award","operator","reports","balance","activity","reputation","wrapping","keys","case"].includes(String(q.queryKey[0])) });
   }
-  // Only public transaction hashes survive a reload. Saving history never repeats a wallet call.
+  // The history queue holds only public hashes. Saving a link never repeats a wallet call.
   function updateLinks(tx: Hex, saved: boolean) {
     const queue = new Set([...links, ...savedLinks(historyKey)]);
     queue.delete(tx);
@@ -156,15 +180,35 @@ function WalletTransactions({ session, children }: { session: Session; children:
       setFailedLink(tx);
     }
   }
-  async function check(tx: Hex, finish?: bigint, recovering = false) {
-    const receipt = await waitForReceipt(tx, recovering);
+  async function check(pending: PendingTransaction, recovering?: Hex) {
+    const { tx, finish } = pending;
+    const targets = [project.address, token, underlying];
+    function observe(original: Transaction) {
+      pending = withOriginal(pending, session.account, targets, original);
+      setWaiting(pending);
+      try {
+        if (savedReceipt(storageKey)?.tx === tx) localStorage.setItem(storageKey, serializePending(pending));
+      } catch {}
+    }
+    const lookup = recovering ?? tx;
+    const learnNonce = lookup === tx && pending.nonce === undefined;
+    const receipt = await waitForReceipt(lookup, !!recovering, !learnNonce ? undefined : original => {
+      try { observe(original); } catch { /* A replacement still needs a verified nonce below. */ }
+    });
+    const confirmed = receipt.transactionHash;
+    if (recovering && confirmed !== recovering) throw new Notice("The receipt does not match the requested transaction.");
+    if (confirmed !== tx && pending.nonce === undefined) {
+      const original = await readTransaction(tx);
+      if (original) observe(original);
+    }
+    const replacement = confirmed !== tx ? await readTransaction(confirmed) : undefined;
+    const outcome = receiptOutcome(pending, session.account, targets, receipt, replacement);
+    setHash(confirmed);
     setWaiting(undefined);
     try { if (savedReceipt(storageKey)?.tx === tx) localStorage.removeItem(storageKey); } catch {}
-    if (receipt.status !== "success" || receipt.transactionHash !== tx) {
-      throw new Notice("Transaction reverted or was replaced. Check BscScan before trying again.");
-    }
-    if (!receipt.to || ![project.address, token, underlying].some(address => isAddressEqual(receipt.to!, address)) ||
-        !isAddressEqual(receipt.from, session.account)) throw new Notice("This receipt belongs to another wallet or program.");
+    if (outcome === "cancelled") throw new Notice("Wallet cancellation confirmed. The original action did not run.");
+    if (outcome === "replaced") throw new Notice("A different transaction replaced this action. Check what changed on BscScan before continuing.");
+    if (outcome === "reverted") throw new Notice("Transaction reverted. Review it on BscScan before trying again.");
     const result = finish !== undefined ? settlement(receipt, finish, project.address) : "Transaction confirmed.";
     setMessage(result);
     setError(finish !== undefined && !result.endsWith(" confirmed."));
@@ -172,14 +216,27 @@ function WalletTransactions({ session, children }: { session: Session; children:
       abi: escrowAt(project.address).abi,
       logs: receipt.logs.filter(log => isAddressEqual(log.address, project.address)),
     });
-    if (isAddressEqual(receipt.to, project.address) && events.some(log =>
+    if (receipt.to && isAddressEqual(receipt.to, project.address) && events.some(log =>
       ["Finalized", "AwardAuthorized", "IntakeClosed","TriagerNominated","TriagerChanged","ReputationRecorded"].includes(log.eventName))) {
-      await remember(tx);
+      await remember(confirmed);
       if (events.some(log => log.eventName.startsWith("Triager"))) {
         void cache.invalidateQueries({ queryKey: ["catalog"] });
       }
     }
     return true;
+  }
+  async function retry(value: string) {
+    if (!waiting || running.current || busy) return;
+    const target = value.trim().toLowerCase();
+    if (!/^0x[a-f0-9]{64}$/.test(target)) {
+      setMessage("Enter the full transaction hash from your wallet, starting with 0x."); setError(true);
+      return;
+    }
+    running.current = true;
+    setBusy(true); setError(false); setMessage("Checking the transaction on BSC Testnet…");
+    try { await check(waiting, target as Hex); }
+    catch (err) { setMessage(errorLabel(err)); setError(true); }
+    finally { setLastCheck(Date.now()); await refresh(); running.current = false; setBusy(false); }
   }
   async function run(name: string, prepare: () => Promise<Call>, action?: bigint | "revoke") {
     if (running.current || waiting) return false;
@@ -199,9 +256,10 @@ function WalletTransactions({ session, children }: { session: Session; children:
       const call = await prepare();
       setMessage("Confirm the transaction in your wallet…");
       const tx = await send(session, call);
-      setHash(tx); setWaiting({ tx, finish }); setMessage("Waiting for three confirmations…");
-      try { localStorage.setItem(storageKey, tx + (finish === undefined ? "" : ":" + finish)); } catch {}
-      return await check(tx, finish);
+      const pending = { tx, finish, to: call.to, inputHash: keccak256(call.data), sentAt: Date.now() };
+      setHash(tx); setWaiting(pending); setLastCheck(undefined); setMessage("Waiting for three confirmations…");
+      try { localStorage.setItem(storageKey, serializePending(pending)); } catch {}
+      return await check(pending);
     } catch (err) {
       setError(true); setMessage(errorLabel(err));
       return false;
@@ -219,13 +277,10 @@ function WalletTransactions({ session, children }: { session: Session; children:
       {!busy && !error && !waiting && <CircleCheck size={17}/>}
       <span className="grow">{message || "A transaction is awaiting confirmation."}</span>
       {hash && <a href={explorer + "/tx/" + hash} rel="noreferrer" target="_blank" className="link"><code>{short(hash)}</code><ExternalLink size={15}/></a>}
-      {waiting && !busy && <button type="button" className="link" onClick={async () => {
-        setBusy(true); setError(false);
-        try { await check(waiting.tx, waiting.finish, true); }
-        catch (err) { setMessage(errorLabel(err)); setError(true); }
-        finally { await refresh(); setBusy(false); }
-      }}>Check receipt</button>}
+      {waiting && !busy && <button type="button" className="link" onClick={() => retry(waiting.tx)}>Check receipt</button>}
     </div>}
+    {waiting && <Recovery key={waiting.tx} pending={waiting} busy={busy} retry={retry} checked={lastCheck}/>}
+    <GasBalance account={session.account}/>
     {unsaved && <div className="notice between" role="status">
       <div className="grow">
         {failedLink && <p>Could not save <code>{short(failedLink)}</code>. The transaction is already confirmed.</p>}

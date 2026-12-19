@@ -127,6 +127,11 @@ test("scope, rules, confirmed sandbox events, explorer destinations, catalog and
   await link(page,"Submit report").click();
   await button(page.locator("main"),"Connect wallet").click();
   await page.getByRole("dialog").getByText(/No browser wallet detected/).waitFor();
+  await page.context().grantPermissions(["clipboard-write","clipboard-read"],{origin});
+  await button(page,"Copy page link").click();
+  await button(page,"Page link copied").waitFor();
+  assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),origin+"/submit");
+  await page.getByText(/Local drafts and report keys stay/).waitFor();
   assert.equal(await link(page,"Get MetaMask").getAttribute("href"),"https://metamask.io/download/");
   await external(page, link(page,"Get MetaMask"),"https://metamask.io/download/");
   await accessible(page);
@@ -200,6 +205,27 @@ test("mobile activity recovers from outages and keeps confirmed rows during a fa
   assert.ok(await declinedRow.isVisible());
   assert.equal(await stale.count(), 0);
   assert.equal(await button(page, "Retry").count(), 0);
+});
+
+test("mobile wallet handoff without clipboard access omits report references and query parameters",async t=>{
+  const page = await open(t,{viewport:{width:320,height:844},hasTouch:true,isMobile:true});
+  await page.goto(sandbox+"/reports?view=mine#report-12345678-1234-4333-8222-123456789abc");
+  await ready(page);
+  await page.evaluate(()=>Object.defineProperty(navigator,"clipboard",{value:undefined}));
+  await button(page.locator("main"),"Connect wallet").tap();
+  const copy = button(page,"Copy page link");
+  await copy.waitFor();
+  await layout(page);
+  await accessible(page);
+  await screenshot(page,"wallet-handoff-320",{fullPage:false});
+  await copy.tap();
+  const manual = page.getByRole("dialog",{name:"Copy page link"});
+  assert.equal(await manual.getByLabel("Page link").inputValue(),sandbox+"/reports");
+  await layout(page);
+  await page.keyboard.press("Escape");
+  await copy.waitFor();
+  await page.keyboard.press("Escape");
+  await page.getByRole("dialog").waitFor({state:"hidden"});
 });
 
 test("mobile menu, dialog keyboard operation and visible focus", async t => {

@@ -16,6 +16,7 @@ import { publicationStatement } from "../../backend/shared/correspondence.ts";
 import { testProgram, isolatedDatabase, rpcFor } from "./isolated.mjs";
 import { launch, button, connect, injectWallet, signIn } from "./browser.mjs";
 import { layout, accessible, screenshot } from "./checks.mjs";
+import { awardChain } from "./v2-chain.mjs";
 
 const origin = "http://127.0.0.1:3098";
 const word = () => "0x"+randomBytes(32).toString("hex");
@@ -65,8 +66,10 @@ test("three signed-in browsers keep the reviews separate and require fresh conse
   const {writer,owner,reviewer,id,project} = await fixture();
   const path = "/programs/"+project.address;
   const api = origin+"/api"+path;
-  const server = spawn(process.execPath,["node_modules/next/dist/bin/next","start","frontend","-H","127.0.0.1","-p","3098"],
-    {env:{...process.env,CIPHERBOUNTY_ORIGIN:origin,NEXT_TELEMETRY_DISABLED:"1"},stdio:"ignore"});
+  const network = await awardChain("",project,writer.wallet.address,origin);
+  const server = spawn(process.execPath,["--import","./frontend/tests/disclosure-rpc.mjs",
+    "node_modules/next/dist/bin/next","start","frontend","-H","127.0.0.1","-p","3098"],
+    {env:{...process.env,CB_DISCLOSURE_RPC:network.url,CIPHERBOUNTY_ORIGIN:origin,NEXT_TELEMETRY_DISABLED:"1"},stdio:"ignore"});
   let browser;
   const unexpected = [], signatures = [], actions = [];
   try {
@@ -129,6 +132,11 @@ test("three signed-in browsers keep the reviews separate and require fresh conse
     await button(reviewerPage,"Start review").click();
     await button(reviewerPage,"Write feedback").click();
     await reviewerPage.locator("textarea[name=note]").fill(feedback);
+    await reviewerPage.locator("button.item").click();
+    await reviewerPage.locator("button.item").click();
+    await reviewerPage.getByText(/Restored encrypted edits/).waitFor();
+    assert.equal(await reviewerPage.locator("textarea[name=note]").inputValue(),feedback);
+    assert.equal(await reviewerPage.evaluate(value=>JSON.stringify(sessionStorage).includes(value),feedback),false);
     await button(reviewerPage,"Send feedback").click();
     await button(reviewerPage,"Read note").waitFor();
     await button(reviewerPage,"Accept report").click();
@@ -142,6 +150,7 @@ test("three signed-in browsers keep the reviews separate and require fresh conse
     const s = await login(owner,"owner");
     await button(s,"Read note").click();
     await s.getByText(suggestion,{exact:true}).waitFor();
+    await button(s,"Use suggested amount").waitFor();
     assert.equal(await s.getByText(title,{exact:true}).count(),0);
     assert.equal(await s.getByText("Researcher feedback",{exact:true}).count(),0);
     await button(s,"Mark remediated").click();
@@ -169,21 +178,40 @@ test("three signed-in browsers keep the reviews separate and require fresh conse
       await button(p,"Save encrypted draft").click();
       await open(p,text);
     };
+    await button(s,"Draft summary").click();
+    await s.locator("textarea").fill(updated);
     await button(a,"Draft summary").click();
     await save(a,summary);
     await sign(a);
     assert.equal(await button(a,"Review publication").count(),0);
     await button(s,"Sync review").click();
-    await open(s,summary);
+    await button(s,"Read latest revision").click();
+    await s.getByText(summary,{exact:true}).waitFor();
+    assert.equal(await s.locator("textarea").inputValue(),updated);
+    assert.equal(await s.evaluate(value=>JSON.stringify(sessionStorage).includes(value),updated),false);
+    assert.ok(await button(s,"Save encrypted draft").isDisabled());
+    await layout(s);
+    await screenshot(s,"review-conflict-390");
+    s.once("dialog",dialog=>dialog.accept());
+    await button(s,"Use latest revision").click();
     await sign(s);
     await button(s,"Review publication").waitFor();
     assert.deepEqual(await publicSummaries(),[]);
     await button(s,"Edit summary").click();
+    await button(a,"Edit summary").click();
+    const ownChange = "Local wording retained while the other editor saves.";
+    await a.locator("textarea").fill(ownChange);
     await save(s,updated);
     assert.equal(await s.getByText("Pending",{exact:true}).count(),2);
     await sign(s);
     await button(a,"Sync review").click();
-    await open(a,updated);
+    await button(a,"Read latest revision").click();
+    await button(a,"Keep my text").click();
+    assert.equal(await a.locator("textarea").inputValue(),ownChange);
+    assert.ok(await button(a,"Save encrypted draft").isEnabled());
+    a.once("dialog",dialog=>dialog.accept());
+    await button(a,"Cancel").click();
+    await a.getByText(updated,{exact:true}).waitFor();
     await sign(a);
     await button(a,"Withdraw approval").click();
     await button(a,"Sign approval").waitFor();
@@ -203,7 +231,9 @@ test("three signed-in browsers keep the reviews separate and require fresh conse
     assert.deepEqual(signatures,[["writer",1],["owner",1],["owner",2],["writer",2],["writer",2]]);
     assert.deepEqual(actions,["draft","approve","approve","draft","approve","approve","withdraw","approve","publish"]);
     assert.deepEqual(unexpected,[]);
+    assert.deepEqual(network.errors,[]);
   } finally {
+    network.close();
     await browser?.close();
     if (server.exitCode===null && server.signalCode===null) {
       const closed = once(server,"exit");

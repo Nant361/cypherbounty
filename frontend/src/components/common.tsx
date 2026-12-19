@@ -19,7 +19,11 @@ export function Modal({ title, close, children, heading }: DialogProps & { headi
     dialog.querySelector<HTMLElement>("[data-initial-focus]")?.focus();
     return () => dialog.close();
   }, []);
-  return <dialog ref={ref} onCancel={close} aria-labelledby={heading} aria-label={heading ? undefined : title}
+  return <dialog ref={ref} onCancel={event => {
+    // Escape dismisses only the top dialog, e.g. manual copy inside Connect wallet.
+    event.stopPropagation();
+    close();
+  }} aria-labelledby={heading} aria-label={heading ? undefined : title}
     onClick={event => { if (event.target === ref.current) close(); }}>
     {children}
   </dialog>;

@@ -6,6 +6,7 @@ import { programEscrowAbi } from "../../backend/packages/chain/src/abi.ts";
 import { launch, origin, button, connect, injectWallet, link } from "./browser.mjs";
 import { ready, layout, accessible, screenshot } from "./checks.mjs";
 import { reportsFixture } from "./report-fixture.mjs";
+import { sandbox } from "../../backend/shared/program.ts";
 
 const deployed = JSON.parse(readFileSync("backend/packages/chain/deployments/bsc-testnet.json","utf8"));
 const web = JSON.parse(readFileSync("backend/packages/chain/deployments/bsc-web.json","utf8"));
@@ -274,6 +275,15 @@ test("sponsor review selects only the matching reward and previews its exact rec
   await selectedPanel.getByText("Report "+selected.id.slice(0,8)).waitFor();
   assert.equal(await page.getByLabel("Reward amount",{exact:true}).count(),1);
   await page.getByLabel("Reward amount",{exact:true}).fill("2.75");
+  await button(page,"Reveal available balance").click();
+  await button(page,"Hide available balance").waitFor();
+  assert.equal(await page.getByLabel("Reward amount",{exact:true}).inputValue(),"2.75");
+  await button(page,"Hide available balance").click();
+  await button(page,"Funding").click();
+  await button(page,"Rewards").click();
+  await selectedPanel.getByText("Report "+selected.id.slice(0,8)).waitFor();
+  assert.equal(await page.getByLabel("Reward amount",{exact:true}).inputValue(),"2.75");
+  assert.equal(await page.evaluate(()=>JSON.stringify([localStorage,sessionStorage]).includes("2.75")),false);
   await button(page,"Review reservation").click();
   const modal = page.getByRole("dialog");
   await modal.getByText(selected.author,{exact:true}).waitFor();
@@ -284,6 +294,13 @@ test("sponsor review selects only the matching reward and previews its exact rec
   await button(page,"Show all rewards").click();
   await page.getByLabel("Reward amount",{exact:true}).nth(1).waitFor();
   assert.equal(await page.getByLabel("Reward amount",{exact:true}).first().inputValue(),"");
+  assert.equal(await page.getByLabel("Reward amount",{exact:true}).nth(1).inputValue(),"2.75");
+  await button(page,"Reviews").click();
+  await mock.unlock(page);
+  await button(page,"Lock").click();
+  await button(page,"Unlock key").waitFor();
+  await button(page,"Rewards").click();
+  assert.equal(await page.getByLabel("Reward amount",{exact:true}).nth(1).inputValue(),"");
   assert.deepEqual(attempts,[]);
 });
 
@@ -385,6 +402,8 @@ test("reward progress resumes each unsaved activity link without a new wallet ca
 test("refund is locked before settlement and requires explicit confirmation afterwards", async t => {
   const waiting = await session(t,{program:{phase:"Intake closed", refundAfter:200, timestamp:199}});
   await button(waiting.page,"Settings").click();
+  await waiting.page.getByText(/Time left to reserve|Waiting for the chain to confirm/).waitFor();
+  assert.match(await waiting.page.getByText(/Reservation deadline/).innerText(),/UTC|GMT|WIB|[A-Z]{3,4}\./);
   assert.ok(await button(waiting.page,"Review refund").isDisabled());
   const {page,attempts}=await session(t,{program:{phase:"Intake closed", refundAfter:200, timestamp:200}});
   await button(page,"Settings").click();
@@ -525,4 +544,104 @@ test("a failed program query offers retry, closed intake protects the form",asyn
   assert.equal(await page.locator("form").count(),0);
   await link(page,"Back to program").click();
   await page.locator("#program").waitFor();
+});
+
+test("acceptance rechecks the block when a dialog crosses the reservation deadline",async t=>{
+  const mock = await reportsFixture(true,["In review"]);
+  const {page,attempts} = await session(t,{...mock,localReads:[],awardStatus:0,
+    program:{phase:"Intake closed",timestamp:199,refundAfter:200}});
+  await mock.restore(page);
+  await page.locator(".reports .item").click();
+  await button(page,"Accept report").click();
+  await page.route(origin+"/api/program",route=>route.fulfill({json:{
+    phase:"Intake closed",timestamp:200,refundAfter:200,pending:null,cap:"100",settlement:300,
+  }}));
+  await button(page,"Confirm acceptance").click();
+  await page.getByText(/reservation window changed or could not be verified/).waitFor();
+  assert.deepEqual(mock.decisions,[]);
+  await button(page,"Accept without reward").click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByText(/No reward can be authorized/).waitFor();
+  await accessible(page);
+  await screenshot(page,"accept-cutoff-390",{fullPage:false});
+  const request = page.waitForRequest(r=>r.url().endsWith("/decision"));
+  await button(dialog,"Confirm without reward").click();
+  assert.equal((await request).postDataJSON().withoutReward,true);
+  await page.getByText(/No funds were reserved for this report/).waitFor();
+  assert.equal(await button(page,"Authorize reward").count(),0);
+  assert.equal(await button(page,"Recommend a reward").count(),0);
+  assert.deepEqual(attempts,[]);
+});
+
+test("closure shows outstanding reservations and a path to the right rewards",async t=>{
+  const mock = await reportsFixture(false,["Accepted","Accepted"]);
+  const {page,attempts} = await session(t,{...mock,wallet:sponsor,localReads:[],awardStatus:1,program:{settlement:300}});
+  await button(page,"Settings").click();
+  await button(page,"Review closure").click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByText(sandbox.title).waitFor();
+  await dialog.getByText(/5 minutes/).waitFor();
+  await dialog.getByText(/2 accepted reports without a confirmed reservation/).waitFor();
+  await layout(page);
+  await accessible(page);
+  await screenshot(page,"close-390",{fullPage:false});
+  await button(dialog,"Review rewards").click();
+  await page.getByLabel("Reward amount",{exact:true}).nth(1).waitFor();
+  await page.route(origin+"/api/reports?*",route=>route.fulfill({status:503,json:{error:"Unavailable"}}));
+  await button(page,"Settings").click();
+  await button(page,"Review closure").click();
+  await dialog.getByText(/report count unknown/).waitFor();
+  assert.deepEqual(attempts,[]);
+});
+
+test("dashboard scopes each action to the right escrow and report without opening private content",async t=>{
+  const mock = await reportsFixture(false,["Accepted","Submitted"]);
+  const [paid,early] = mock.records;
+  const other = {...sandbox,address:deployed.accounts.triager,title:"Second program"};
+  const groups = [
+    {project:sandbox,reports:[{id:paid.id,state:paid.state,awardId:paid.awardId,consentDeadline:1}]},
+    {project:other,reports:[{id:early.id,state:early.state,consentDeadline:1}]},
+  ];
+  const {page,attempts} = await session(t,{...mock,path:"/dashboard",localReads:[],awardStatus:4,routes:async p=>{
+    await mock.routes(p);
+    await p.route(origin+"/api/dashboard",r=>r.fulfill({json:groups}));
+    await p.route(origin+"/api/programs/"+other.address,r=>r.fulfill({json:{phase:"Open",timestamp:100,pending:null}}));
+  }});
+  await page.getByText("1 ready to claim").waitFor();
+  const claim = page.getByRole("link",{name:/Claim reward for/});
+  assert.equal(await claim.getAttribute("href"),"/rewards#report-"+paid.id);
+  assert.equal(await page.getByRole("link",{name:/Renew consent for/}).getAttribute("href"),
+    "/programs/"+other.address+"/reports#report-"+early.id);
+  assert.equal(await page.getByText(/Test label|cUSDCMock/).count(),0);
+  for (const width of [390,320,1280]) {
+    await page.setViewportSize({width,height:844});
+    if (width === 320) await button(page,"Dark mode").click();
+    await layout(page);
+    await accessible(page);
+    await screenshot(page,"dashboard-"+width);
+  }
+  await claim.click();
+  await page.locator('section[data-selected="true"]').getByText("Report "+paid.id.slice(0,8)).waitFor();
+  await button(page,"Claim reward").waitFor();
+  await page.goBack();
+  await page.getByText("1 ready to claim").waitFor();
+  await page.goForward();
+  await page.locator('section[data-selected="true"]').getByText("Report "+paid.id.slice(0,8)).waitFor();
+  await link(page,"All my programs").click();
+  await page.getByText("1 ready to claim").waitFor();
+  await link(page,"Report "+paid.id.slice(0,8)).click();
+  await mock.restore(page);
+  await page.getByText("Test label 0",{exact:true}).waitFor();
+  assert.equal(await page.locator(".reports .item").nth(1).getAttribute("aria-expanded"),"false");
+  await link(page,"All my programs").click();
+  await page.getByText("1 ready to claim").waitFor();
+  groups[0].reports = null;
+  await button(page,"Refresh").click();
+  await page.getByText(/Program roles unavailable/).waitFor();
+  await page.getByRole("link",{name:/Renew consent for/}).waitFor();
+  groups.splice(0);
+  await button(page,"Refresh").click();
+  await link(page,"Browse programs").click();
+  await page.waitForURL(origin+"/programs");
+  assert.deepEqual(attempts,[]);
 });

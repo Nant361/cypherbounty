@@ -9,15 +9,23 @@
 
 **Open** berarti program siap menerima laporan. Jika sponsor belum mendanai escrow, triager belum mendaftarkan kunci, atau sponsor belum menyetujui kunci, halaman program menjelaskan siapa yang perlu bertindak. Pilih **Check again** untuk memuat status terbaru. Sandbox lama hanya memerlukan pendanaan dan kunci triager.
 
-**Researchers** membuka **My reports** dan **Rewards**. **Projects** memuat **Workspace** dan tautan untuk membuat program baru. Saat kembali ke beranda, menu mengingat program terakhir per wallet di tab tersebut. Tautan langsung ke program lain selalu didahulukan. Pilih **Resources → Guided demo** untuk mengikuti simulasi pembayaran.
+Pilih **Open only** untuk mengecek kesiapan seluruh katalog, termasuk program di halaman berikutnya. Jika sebagian pengecekan gagal, pilih **Retry** sebelum menyimpulkan bahwa program sudah ditutup. Pencarian, versi, urutan, halaman dan tab detail tersimpan di URL. Hindari mengetik informasi privat pada pencarian publik.
+
+Di **Researchers**, [Dashboard](http://127.0.0.1:3097/dashboard) mengelompokkan laporan yang sudah dikirim per program. Masuk dengan wallet penulis. Pilih ID laporan untuk membuka detail, **Renew consent** untuk memperbarui izin atau **Claim reward** untuk meninjau klaim. Dashboard tidak menampilkan isi laporan atau nominal. **My reports** dan **Rewards** tetap membuka satu program. Gunakan **All my programs** untuk kembali.
+
+Menu **Projects** mengingat program terakhir per wallet di tab tersebut. Setelah registrasi berhasil, periksa nama dan alamat pendek di **Workspace**. Tautan undangan langsung ke escrow lain tetap didahulukan. Jika verifikasi program terganggu, pemilih **Program** dan **All programs** tetap tersedia. Simulasi tanpa wallet tersedia di **Resources → Guided demo**.
 
 ## Masuk ke Workspace
+
+Jika browser ponsel tidak mendeteksi wallet, pilih **Copy page link** dan tempel tautannya di browser bawaan aplikasi wallet. Tautan hanya memuat alamat halaman. Draf, sesi, ID laporan di fragmen URL dan file kunci tidak ikut pindah. Alamat lokal `127.0.0.1` hanya dapat dibuka di perangkat yang menjalankan aplikasi.
 
 Hubungkan wallet uji di BSC Testnet, buka [Workspace](http://127.0.0.1:3097/workspace), lalu pilih **Sign in**. Cocokkan alamat situs lengkap, termasuk `http://` dan port, dengan tab yang sedang dibuka. Pesan login berlaku lima menit dan tidak memerlukan gas. Jika ada permintaan yang masih menunggu, selesaikan atau batalkan di wallet sebelum mencoba lagi. Jika sesi tidak tersimpan, periksa izin cookie untuk alamat itu. Gunakan alamat yang sama selama pengujian karena `localhost` dan `127.0.0.1` memiliki sesi masing-masing.
 
 **Researcher wallet** berarti login berhasil dan akun itu tidak mengelola program yang dipilih. Buka **View my reports** atau pilih program yang kamu kelola.
 
 ## Buat program sendiri
+
+Jika isian tamu dan wallet berbeda, pilih versi di **Choose a draft**. Keduanya disimpan terpisah di tab ini. **Review program** menandai semua kolom bermasalah dan memindahkan fokus ke kolom pertama yang perlu diperbaiki. Jika registry tidak tersedia, lanjutkan mengisi draf dan tunggu koneksi pulih sebelum deploy. Gunakan **Check gas balance** untuk memeriksa tBNB pada chain 97. Saldo cUSDCMock tidak dapat membayar gas.
 
 Siapkan **tiga wallet testnet terpisah** untuk sponsor, triager dan researcher. Gunakan profil browser terpisah supaya cookie tidak saling menggantikan. Sediakan tBNB untuk gas transaksi masing-masing. Gunakan origin `http://127.0.0.1:3097` secara konsisten. SIWE, persetujuan kunci, persetujuan reward, tanda tangan disclosure dan izin dekripsi tidak memerlukan gas.
 
@@ -33,9 +41,15 @@ Di **Funding** → **Prepare test tokens**, masukkan jumlah USDCMock, misalnya `
 
 Pilih **Authorize** untuk memberi escrow izin operator cUSDCMock selama 30 menit. Masukkan `3`, lalu **Review deposit** → **Deposit funds**. Tunggu konfirmasi dan selesaikan **Finalize deposit** dengan bukti Zama. Cek **Available balance** → **Reveal**. Ulangi dengan `2` untuk top-up dan cabut izin operator lewat **Revoke** setelah selesai. Transfer langsung ke escrow tidak masuk saldo tersedia.
 
-Untuk menutup, pilih **Settings** → **Review closure** → **Close intake**. Ini permanen. Deposit dan laporan baru berhenti. Otorisasi penerima dan reservasi baru hanya mungkin sampai waktu blok mencapai `refundAfter`. Setelah itu pilih **Review refund**, konfirmasi pengembalian dan finalisasi bukti. Saldo tersedia yang tersisa dikembalikan ke sponsor. Reward yang telah dicadangkan masih dapat diklaim setelah `Settled`.
+Di **Settings** → **Review closure**, periksa nama program, durasi penyelesaian dan jumlah laporan yang diterima tanpa reservasi terkonfirmasi. **Review rewards** membuka alokasi. Jika jumlah belum diketahui, periksa lagi sebelum melanjutkan. **Close intake** menghentikan deposit dan laporan baru secara permanen.
+
+Tenggat tampil bersama zona waktu dan hitung mundur. Waktu blok menentukan kapan reservasi ditutup dan **Review refund** bisa digunakan. Setelah tenggat, **Accept without reward** hanya mencatat keputusan triager. Setelah refund difinalisasi, saldo tersedia kembali ke sponsor. Reward yang sudah dicadangkan masih dapat diklaim.
 
 ## Laporkan dan bayar
+
+**My reports** → **Resume draft** menunjukkan draf lokal beserta waktu simpan dan kedaluwarsa. Setelah intake ditutup, pemilik tetap bisa membuka kunci, memeriksa lampiran, mengunduhnya atau menghapus draf. Pengiriman baru terkunci.
+
+Di **Reviews**, buka rekomendasi triager dan pilih **Use suggested amount** untuk menyalin nominal ke reservasi laporan itu. **Available balance** dapat dibuka dari **Rewards**. Pilihan dan nominal sementara bertahan di memori saat berpindah tab Workspace. Mengunci kunci laporan, mengubah wallet, keluar dari program atau memuat ulang halaman akan menghapus nominal sementara. Periksa penerima di **Review reservation**.
 
 Sebelum tanda tangan, periksa batas reward dan jendela reservasi. Consent mengizinkan triager menunjuk wallet untuk satu award. Sponsor menentukan nominal. Status **Eligible** berarti penerima sudah diotorisasi, **Reserved** berarti escrow telah memisahkan dananya, dan **Paid** berarti transfer sudah dikonfirmasi. Laporan yang diterima belum menjamin pembayaran.
 
@@ -65,6 +79,8 @@ Triager baru menyiapkan kunci dan sponsor mengulangi persetujuan fingerprint. Un
 
 ## Konfirmasi perbaikan dan publikasi
 
+Feedback, rekomendasi dan ringkasan yang sedang diedit disimpan terenkripsi di tab ini hingga 24 jam. Simpan ke server atau kirim sebelum menutup tab. Bila pihak lain menyimpan versi baru, pilih **Read latest revision** untuk membandingkan isi. **Keep my text** mempertahankan tulisan lokal untuk diedit. **Use latest revision** meminta konfirmasi sebelum membuang edit lokal. Menyimpan versi baru membutuhkan persetujuan ulang.
+
 1. Dari **Reviews**, sponsor dapat menyertakan URL PR publik berbentuk `https://github.com/owner/repository/pull/123` saat memilih **Mark remediated**. Server mengecek status merge, repo, nomor, waktu dan commit melalui GitHub. Tautan bersifat opsional dan disimpan sebagai metadata. Penulis perlu memeriksa hasil perbaikan sendiri.
 2. Penulis membuka laporan, memeriksa perbaikan lalu memilih **Confirm fix and close**. Status perbaikan dan status reward terpisah.
 3. Setelah `Remediated` atau `Closed`, penulis atau sponsor dapat memilih **Draft summary**. Tulis ringkasan 20–3.000 karakter. Hapus informasi pribadi, detail teknis, nominal dan tautan privat. Periksa **Public preview**, lalu **Save encrypted draft**.
@@ -76,12 +92,12 @@ Triager baru menyiapkan kunci dan sponsor mengulangi persetujuan fingerprint. Un
 | Situasi | Tindakan |
 | --- | --- |
 | Deployment sudah terkirim | Gunakan **Check deployment** dari wallet dan origin yang sama. Jika perlu masukkan hash transaksi asli. Jangan deploy ulang hanya karena konfirmasi lambat. |
-| Transaksi belum muncul | Periksa hash di BscScan dan pilih **Check receipt**. **Retry saving link** hanya mengulang pencatatan receipt. Jika gagal, tautan berpindah ke belakang antrean agar receipt lain bisa disimpan. |
+| Transaksi belum muncul | Periksa hash di BscScan dan pilih **Check receipt**. Jika transaksi dipercepat atau dibatalkan, pilih **Sped up or cancelled?** dan masukkan hash pengganti yang terkonfirmasi. Aplikasi memeriksa pengirim dan nonce. Bila kedua penyedia tidak bisa memverifikasi nonce hash lama, tindakan tetap terkunci untuk mencegah pengiriman ganda. **Retry saving link** hanya mengulang pencatatan receipt. |
 | Consent kedaluwarsa | Sebelum otorisasi, gunakan **Renew consent in My reports** dari Rewards. Sponsor tidak menerima tenggat pribadi, nonce atau tanda tangan penulis lewat daftar reward. |
 | Bukti Zama terlambat | Periksa nomor operasi. Lanjutkan **Finalize** untuk ID yang sama setelah relayer siap. Siapa pun bisa membawa bukti valid. Jika sudah difinalisasi pihak lain, refresh status. |
 | Transfer klaim nol atau parsial | Nilai nol mengembalikan `Reserved`. Dalam `Reconcile`, V2 menyediakan **Claim remaining reward** untuk sisa. V1 perlu rekonsiliasi manual. |
 | Consent kedaluwarsa | Pilih **Renew expired consent** di **My reports** selama jendela review masih terbuka dan award belum diotorisasi. |
-| Koneksi terputus saat submit | Coba ulang tanpa mengubah form di tab yang sama. Setelah reload, periksa **My reports** terlebih dahulu. |
+| Koneksi terputus saat submit | Buka **My reports** → **Resume draft** dengan wallet dan browser yang sama. Buka kunci agar aplikasi memeriksa ID kiriman. Bila sudah diterima, tanda terima akan muncul. Jika belum, gunakan **Retry submission** dengan ID dan persetujuan yang sama selama masih berlaku. Hindari menghapus draf sebelum status kiriman diketahui. |
 | Registrasi kunci terputus | Masukkan passphrase yang sama dan pilih **Sign and register key**. **Start over** memeriksa registrasi dan draf lokal sebelum menawarkan penghapusan kunci yang belum terdaftar. |
 | Kunci lokal hilang | Pilih **Use backup** atau **Restore key**. Periksa wallet dan program, lalu pilih file `.asc` dan masukkan passphrase laporan. Server tidak memegang kunci pemulihan. |
 | Riwayat parsial | Pilih **Refresh** atau jalankan `npm run web:index`. Gunakan RPC dengan riwayat log lengkap melalui `CIPHERBOUNTY_LOG_RPC` bila perlu. Program yang belum terkonfirmasi tetap mengunci workspace privat. |
@@ -94,6 +110,7 @@ Rute program memakai awalan `/api/programs/{vault}`. Sandbox juga melayani awala
 | --- | --- |
 | `POST /api/auth/nonce`, `POST /api/auth/verify`, `GET /api/auth/session`, `POST /api/auth/logout` | SIWE sekali pakai, sesi satu jam, logout |
 | `GET /api/programs`, `POST /api/programs` | Katalog publik dan pendaftaran deployment sponsor |
+| `GET /api/dashboard` | Ringkasan laporan penulis lintas program setelah login, tanpa isi, nominal, kunci atau tanda tangan. Referensi reward hanya dikirim setelah laporan diterima. |
 | `GET /api/programs/{vault}` | Snapshot escrow dan peran terkonfirmasi |
 | `GET /activity?page=0`, `POST /receipts` | Maksimal 20 event per halaman, header `X-CB-Activity-More` atau `X-CB-Activity-Partial`, verifikasi pointer transaksi |
 | `GET /keys`, `POST /keys`, `POST /keys/approve` | Kunci publik dan persetujuan fingerprint |

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { getContractAddress, isAddressEqual } from "viem";
 import { deploymentData } from "../../backend/shared/deployment.ts";
-import { sandbox } from "../../backend/shared/program.ts";
+import { sandbox, short } from "../../backend/shared/program.ts";
 import { launch, origin, button, link, injectWallet } from "./browser.mjs";
 import { layout, accessible, screenshot, ready } from "./checks.mjs";
 
@@ -79,6 +79,10 @@ test("catalog only reads eight statuses at a time and still searches all program
   await layout(page); await accessible(page);
   await button(page,"Next").click();
   await page.getByText("Project 9",{exact:true}).waitFor();
+  assert.equal(new URL(page.url()).searchParams.get("page"),"2");
+  await page.reload();
+  await page.getByText("2 of 3",{exact:true}).waitFor();
+  await page.getByText("Project 9",{exact:true}).waitFor();
   await button(page,"Next").click();
   await page.getByText("Project 17",{exact:true}).waitFor();
   assert.ok(await button(page,"Next").isDisabled());
@@ -116,12 +120,91 @@ test("catalog only reads eight statuses at a time and still searches all program
   await version.selectOption("2");
   await page.getByText("1 program",{exact:true}).waitFor();
   assert.deepEqual(await titles.allTextContents(),["Project 17"]);
+  await page.reload();
+  await page.getByText("1 program",{exact:true}).waitFor();
+  assert.equal(await sort.inputValue(),"reward");
+  assert.equal(await version.inputValue(),"2");
+  assert.equal(await search.inputValue(),"Form 16");
   await button(page,"Clear filters").click();
+  assert.equal(new URL(page.url()).search,"");
   assert.equal(await search.inputValue(),"");
   assert.equal(await version.inputValue(),"");
   assert.equal(await sort.inputValue(),"registry");
   assert.equal(await titles.first().textContent(),projects[0].title);
   assert.ok(await button(page,"Previous").isDisabled());
+});
+
+test("Open only checks every page in batches, excludes blocked intake and retries unknown statuses",async t=>{
+  const page = await open(t);
+  const projects = Array.from({length:18},(_,index)=>({
+    ...sandbox,...policy,title:"Demo "+index,address:getContractAddress({from:account,nonce:BigInt(index)}),
+  }));
+  let current = 0, maximum = 0, offline = true;
+  await page.route(origin+"/api/programs",route=>route.fulfill({json:projects}));
+  await page.route(origin+"/api/programs/*",async route=>{
+    const index = projects.findIndex(p=>route.request().url().endsWith(p.address));
+    maximum = Math.max(maximum,++current);
+    try {
+      await new Promise(resolve=>setTimeout(resolve,12));
+      if(index===10 && offline)return route.fulfill({status:503,json:{error:"Unavailable"}});
+      return route.fulfill({json:{
+        phase:index<8 ? "Intake closed" : "Open",keyRegistered:index!==8,keyApproved:index!==9,
+      }});
+    } finally { current--; }
+  });
+  await page.goto(origin+"/programs");
+  await page.locator(".program-item .status").filter({hasText:"Intake closed"}).nth(7).waitFor();
+  const openOnly = page.getByRole("checkbox",{name:"Open only"});
+  await openOnly.check();
+  await page.getByText("7 programs",{exact:true}).waitFor();
+  const names = page.locator(".program-item strong");
+  assert.deepEqual(await names.allTextContents(),projects.slice(11).map(p=>p.title));
+  await page.getByText(/Only confirmed open programs/).waitFor();
+  offline = false;
+  await button(page,"Retry").click();
+  await page.getByText("8 programs",{exact:true}).waitFor();
+  assert.equal(await names.first().textContent(),"Demo 10");
+  await page.reload();
+  await page.getByText("8 programs",{exact:true}).waitFor();
+  assert.ok(await openOnly.isChecked());
+  assert.ok(maximum<=8);
+  await button(page,"Clear filters").click();
+  await page.getByText("18 programs",{exact:true}).waitFor();
+});
+
+test("rapid page and Open only changes cancel obsolete queued reads without failing current rows",{timeout:25_000},async t=>{
+  const page = await open(t);
+  const projects = Array.from({length:24},(_,i)=>({
+    ...sandbox,...policy,title:"Program "+i,address:getContractAddress({from:account,nonce:BigInt(i)}),
+  }));
+  const busy = Promise.withResolvers(), release = Promise.withResolvers();
+  let current = 0, maximum = 0;
+  const requests = [];
+  await page.route(origin+"/api/programs",route=>route.fulfill({json:projects}));
+  await page.route(origin+"/api/programs/*",async route=>{
+    requests.push(route.request().url().split("/").pop());
+    maximum = Math.max(maximum,++current);
+    if (current === 8) busy.resolve();
+    try {
+      await release.promise;
+      return route.fulfill({json:{phase:"Open",keyRegistered:true,keyApproved:true}});
+    } finally { current--; }
+  });
+  await page.goto(origin+"/programs");
+  try {
+    await busy.promise;
+    await button(page,"Next").click();
+    await page.getByText("2 of 3",{exact:true}).waitFor();
+    const openOnly = page.getByRole("checkbox",{name:"Open only"});
+    await openOnly.check();
+    await page.getByText("Checking intake…",{exact:true}).waitFor();
+    await openOnly.uncheck();
+    await page.getByText("1 of 3",{exact:true}).waitFor();
+  } finally { release.resolve(); }
+  await page.locator(".program-item .status.positive").nth(7).waitFor();
+  assert.equal(await page.getByText("Unavailable",{exact:true}).count(),0);
+  assert.equal(maximum,8);
+  assert.deepEqual(new Set(requests),new Set(projects.slice(0,8).map(p=>p.address)));
 });
 
 test("guest drafts survive a refresh and unknown vault URLs do not open the sandbox",async t=>{
@@ -156,9 +239,57 @@ test("guest drafts survive a refresh and unknown vault URLs do not open the sand
   await page.waitForURL(origin+"/programs");
 });
 
+test("connecting with a wallet draft keeps guest edits independent across reloads",async t=>{
+  const page=await open(t);
+  const calls = [];
+  await injectWallet(page,account,async method=>{calls.push(method);throw Error("No signing")});
+  await page.route(origin+"/api/auth/session",route=>route.fulfill({json:{wallet:account}}));
+  await page.goto(origin+"/programs/new");
+  await ready(page);
+  const title = page.locator("input[name=title]");
+  await title.fill("Guest project");
+  await page.evaluate(([key,value])=>sessionStorage.setItem(key,JSON.stringify(value)),
+    ["cb-policy:97:"+account,{...policy,title:"Wallet project",scope:"Form",settlement:"1"}]);
+  await button(page.locator("main"),"Connect wallet").click();
+  await button(page,"Browser wallet").click();
+  const chooser = page.getByRole("combobox",{name:/Choose a draft/});
+  await chooser.waitFor();
+  assert.equal(await title.inputValue(),"Guest project");
+  assert.match(await chooser.locator("option").nth(1).textContent(),/Wallet project · Time unknown/);
+  await title.fill("New guest details");
+  await chooser.selectOption("wallet");
+  assert.equal(await title.inputValue(),"Wallet project");
+  await title.fill("New wallet details");
+  await page.reload();
+  await chooser.waitFor();
+  await chooser.selectOption("guest");
+  assert.equal(await title.inputValue(),"New guest details");
+  await chooser.selectOption("wallet");
+  assert.equal(await title.inputValue(),"New wallet details");
+  for (const label of await chooser.locator("option").allTextContents()) {
+    assert.match(label,/details · .*\d/);
+  }
+  await page.setViewportSize({width:320,height:740});
+  await layout(page); await accessible(page);
+  await screenshot(page,"create-choose-draft-320");
+  await button(page,"Discard selected draft").click();
+  await button(page,"Keep draft").click();
+  assert.equal(await title.inputValue(),"New wallet details");
+  await button(page,"Discard selected draft").click();
+  await button(page,"Discard draft").click();
+  await chooser.waitFor({state:"detached"});
+  assert.equal(await title.inputValue(),"New guest details");
+  await link(page,"Cancel").click();
+  await link(page,"Create program").click();
+  assert.equal(await title.inputValue(),"New guest details");
+  assert.equal(await page.evaluate(address=>sessionStorage.getItem("cb-policy:97:"+address),account),null);
+  assert.deepEqual(calls,[]);
+});
+
 test("invalid drafts stop before signing, deployment recovery works after a failed registration and reload",async t=>{
   const page=await open(t);
   const calls=[], posts=[];
+  let registryUp = true;
   await injectWallet(page,account, async (method,[tx])=>{
     calls.push(method);
     assert.equal(method,"eth_sendTransaction");
@@ -171,7 +302,8 @@ test("invalid drafts stop before signing, deployment recovery works after a fail
   });
   await page.route(origin+"/api/auth/session",route=>route.fulfill({json:{wallet:account}}));
   await page.route(origin+"/api/programs",async route=>{
-    if(route.request().method()!=="POST")return route.continue();
+    if(route.request().method()!=="POST")return registryUp ? route.fulfill({json:[sandbox]}) :
+      route.fulfill({status:503,json:{error:"Unavailable"}});
     posts.push(route.request().postDataJSON());
     if(posts.length===1) return route.fulfill({status:503,json:{error:"Verification pending."}});
     return route.fulfill({status:201,json:{...policy,owner:account,address,deployHash:hash}});
@@ -184,7 +316,7 @@ test("invalid drafts stop before signing, deployment recovery works after a fail
       eth_getTransactionReceipt:{ transactionHash:hash, contractAddress:address, from:account, to:null, blockNumber:"0x21",
         blockHash:hash,status:"0x1", logs:[],transactionIndex:"0x0",type:"0x0",gasUsed:"0x1234" },
       eth_getBlockByNumber:{hash,number:"0x21",transactions:[]},
-      eth_chainId:"0x61",eth_estimateGas:"0x280000",eth_gasPrice:"0x5f5e100",eth_blockNumber:"0x28",
+      eth_chainId:"0x61",eth_estimateGas:"0x280000",eth_gasPrice:"0x5f5e100",eth_blockNumber:"0x28",eth_getBalance:"0x0",
     };
     if(!Object.hasOwn(simulated,method))return route.abort();
     return route.fulfill({ json:{jsonrpc:"2.0",id,result:simulated[method]},headers:{"access-control-allow-origin":"*"} });
@@ -200,6 +332,8 @@ test("invalid drafts stop before signing, deployment recovery works after a fail
   assert.equal(await page.locator("[name=title]").inputValue(),policy.title);
   await review.click();
   assert.ok(await page.locator("#program-form :invalid").count());
+  await page.locator("[name=description]:focus").waitFor();
+  assert.equal(await page.locator('#program-form [aria-invalid="true"]').count(),5);
   await fill("description",policy.description);
   await fill("scope","Wallet list\nWallet list");
   await fill("rules",policy.rules);
@@ -209,6 +343,12 @@ test("invalid drafts stop before signing, deployment recovery works after a fail
   await amount.fill("0.0000001");
   await review.click();
   await page.getByText(/Remove duplicate scope/).waitFor();
+  await page.locator("[name=scope]:focus").waitFor();
+  assert.equal(await page.locator('#program-form [aria-invalid="true"]').count(),3);
+  assert.equal(await amount.getAttribute("aria-describedby"),"cap-error");
+  await fill("settlement","1.5");
+  await page.getByText(/Enter a whole number/).waitFor();
+  await fill("settlement","1");
   await fill("scope",policy.scope.join("\n"));
   await review.click();
   await page.getByText(/valid, nonzero triager/).waitFor();
@@ -232,6 +372,19 @@ test("invalid drafts stop before signing, deployment recovery works after a fail
   await screenshot(page,"review-test");
   await page.setViewportSize({width:320,height:800});
   await layout(page); await accessible(page);
+  await button(page,"Check gas balance").click();
+  await page.getByText(/Add tBNB from a BSC Testnet faucet/).waitFor();
+  registryUp = false;
+  await button(page,"Deploy program").click();
+  await button(page,"Retry registry").waitFor();
+  assert.ok(await button(page,"Deploy program").isDisabled());
+  assert.equal(calls.length,0);
+  await button(page,"Edit details").click();
+  assert.equal(await page.locator("[name=title]").inputValue(),policy.title);
+  registryUp = true;
+  await button(page,"Retry registry").click();
+  await button(page,"Retry registry").waitFor({state:"detached"});
+  await review.click();
   await button(page,"Deploy program").click();
   await page.getByText(/wallet declined/).waitFor();
   await button(page,"Deploy program").click();
@@ -258,6 +411,13 @@ test("invalid drafts stop before signing, deployment recovery works after a fail
   await button(page,"Workspace link copied").waitFor();
   assert.equal(await page.evaluate(()=>window.testInvitation),origin+"/programs/"+address+"/workspace");
   assert.equal(await link(page,"View program").getAttribute("href"),"/programs/"+address);
+  await button(page,"Open navigation menu").click();
+  const navigation = page.getByRole("navigation",{name:"Mobile"});
+  await button(navigation,"Projects").click();
+  assert.equal(await link(navigation,"Workspace").getAttribute("href"),"/programs/"+address+"/workspace");
+  await navigation.getByText(short(address),{exact:true}).waitFor();
+  await navigation.getByText(policy.title,{exact:true}).waitFor();
+  await page.keyboard.press("Escape");
   assert.deepEqual(posts,[{policy,hash},{policy,hash}]);
   assert.deepEqual(calls,["eth_sendTransaction","eth_sendTransaction"]);
   assert.equal(await page.evaluate(key=>localStorage.getItem(key),"cb-deploy:97:"+account),null);
