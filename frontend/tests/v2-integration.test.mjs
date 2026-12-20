@@ -161,14 +161,21 @@ test("one V2 browser award passes through private review, revision, claim, opt-i
     await writer.locator("[name=title]").fill("Read-only local draft");
     await writer.locator("[name=evidence]").setInputFiles({name:"local.txt",mimeType:"text/plain",buffer:Buffer.from("Local note")});
     await writer.getByText(/Draft saved/).waitFor();
-    for (const status of [{keyRegistered:false},{phase:"Intake closed"}]) {
+    for (const status of [{keyRegistered:false},{project:{...project,triager:author.address}},{phase:"Intake closed"}]) {
       await writer.route(api,async route=>{
         const response = await route.fetch();
         await route.fulfill({response,json:{...await response.json(),...status}});
       });
       await writer.goto(origin+path+"/reports");
+      const recovery = status.project && writer.waitForResponse(api+"/keys?view=own");
       await link(writer,"Resume draft").click();
       await key(writer,author);
+      if (recovery) {
+        const registry = await (await recovery).json();
+        assert.equal(registry.own.wallet,author.address);
+        assert.equal(registry.reviewer,null);
+        assert.equal(await button(writer,"Copy fingerprint").count(),0);
+      }
       await writer.getByText(/Read-only draft/).waitFor();
       await writer.getByText(/Draft restored/).waitFor();
       assert.equal(await writer.locator("[name=title]").inputValue(),"Read-only local draft");

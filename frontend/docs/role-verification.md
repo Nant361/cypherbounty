@@ -4,14 +4,14 @@ Pemeriksaan ini mencakup login, perpindahan peran dan dashboard lokal pada BSC T
 
 ## Hasil pemeriksaan
 
-Build produksi lokal, TypeScript, ESLint dan `git diff --check` lulus. Seluruh 147 tes dalam sepuluh rangkaian lulus tanpa ada yang dilewati. Pengulangan tes yang sama hanya dihitung sekali.
+Build produksi lokal, TypeScript, ESLint dan `git diff --check` lulus. Seluruh 153 tes dalam sepuluh rangkaian lulus tanpa ada yang dilewati. Pengulangan tes yang sama hanya dihitung sekali.
 
 | Perintah | Lulus |
 | --- | ---: |
 | `npm run test:web` | 31 |
 | `npm run test:web:db` | 13 |
-| `npm run test:web:roles` | 31 |
-| `npm run test:web:browser` | 43 |
+| `npm run test:web:roles` | 35 |
+| `npm run test:web:browser` | 45 |
 | `npm run test:web:lab` | 8 |
 | `CB_VERIFY_LIVE=1 npm run test:web:guide` | 10 |
 | `npm run test:web:release` | 8 |
@@ -27,14 +27,18 @@ Build produksi lokal, TypeScript, ESLint dan `git diff --check` lulus. Seluruh 1
 | Banyak program | Pilih Customer atau Triager dengan dua penugasan. Buka Lab, pindah ke Sandbox lalu kembali ke Lab. Cek peran, judul tab dan alamat program tanpa tanda tangan tambahan. | [lab](../tests/lab.test.mjs) |
 | Tautan lama | Pilih Customer dengan wallet Triager, muat ulang, lalu periksa tautan pemulihan. Buka undangan dari workspace yang sama dan periksa bahwa penerima hanya bisa meninjau penugasan. | [my-work](../tests/my-work.test.mjs), [assignment-change](../tests/assignment-change.test.mjs) |
 | Sesi wallet | Tanda tangani satu pesan lokal, buka Customer, Triager dan Researcher, lalu Disconnect. Perpindahan peran tidak meminta tanda tangan kedua. | [api](../tests/api.test.mjs) |
+| Batas peran | Uji wallet pemilik sebagai Researcher dan wallet Triager di beranda, katalog, menu, URL langsung dan saat memuat ulang. Pastikan formulir Customer tetap tertutup jika sesi di tab lain berubah atau perpindahan peran gagal. | [my-work](../tests/my-work.test.mjs), [roles](../tests/roles.test.mjs) |
+| API privat | Uji ketiga peran pada rute Sandbox dan rute dengan alamat escrow. Periksa pendaftaran program, akses laporan, kunci, keputusan dan pencatatan transaksi. Coba ganti peran setelah sesi kedaluwarsa. | [api](../tests/api.test.mjs) |
 | Akses | Coba halaman peran lain, ganti wallet, periksa undangan yang berakhir dan muat ulang setelah pergantian triager. Alat privat menghilang saat penugasan berakhir. | [my-work](../tests/my-work.test.mjs), [assignment-change](../tests/assignment-change.test.mjs) |
 | Customer | Buka Funding, salin undangan, buka pengaturan triager, pilih laporan di Overview, isi alokasi, kembali ke laporan, periksa deposit tertunda, refund dan riwayat pembayaran. | [customer-home](../tests/customer-home.test.mjs), [workflows](../tests/workflows.test.mjs) |
 | Triager | Aktifkan enkripsi, buka kotak masuk, pilih filter, mulai review, periksa riwayat, pisahkan persetujuan yang kedaluwarsa dan kunci kembali laporan. | [triage-home](../tests/triage-home.test.mjs) |
 | Researcher | Pilih Needs action, ubah filter status, lihat Rewards dan Private reputation, buka Settings dan Drafts, lalu pulihkan akses penyimpanan lokal. | [research-home](../tests/research-home.test.mjs) |
 | Persetujuan | Periksa teks Customer di dua pesan baru. Muat persetujuan kunci lama. Gabungkan persetujuan publikasi lama dan baru untuk revisi yang sama. Periksa penolakan saat digest berbeda. | [envelope](../tests/envelope.test.mjs), [lifecycle](../tests/lifecycle.test.mjs) |
-| V2 | Kirim laporan, lakukan review, revisi reward, klaim, pilih pencatatan privat, konfirmasi perbaikan dan setujui publikasi. | [v2-integration](../tests/v2-integration.test.mjs) |
+| V2 | Pulihkan draf Researcher dalam mode baca saat wallet menjadi Triager. Pastikan isi dan lampiran tetap tersedia tanpa tombol kirim. Uji juga pengiriman laporan, review, revisi reward, klaim, pencatatan privat, konfirmasi perbaikan dan persetujuan publikasi. | [v2-integration](../tests/v2-integration.test.mjs) |
 
 Tes browser menggunakan Chrome dengan wallet uji lokal. Alur V2 memakai adaptor Zama lokal dan transaksi simulasi. Tes publik membaca tujuh bukti transaksi BSC Testnet yang sudah ada. Tidak ada transaksi baru, deployment atau penggunaan wallet pribadi. Persetujuan lama hanya dibaca untuk memverifikasi data tersimpan.
+
+Pemeriksaan tambahan di luar hitungan tes memakai [simulasi pemulihan PostgreSQL](../../backend/scripts/benchmark-restore.mjs). Seluruh 20 pemulihan mempertahankan 128 laporan sintetis beserta riwayatnya. Sesi login dan tantangan tanda tangan tetap kosong setelah pemulihan.
 
 ## Pemeriksaan Antislop
 
@@ -50,7 +54,7 @@ Acuan visual mengikuti [Geist di Design Systems Surf](https://designsystems.surf
 - R-24 PASS. Pengujian navigasi membuka tujuan My work, My reports, Rewards, program dan undangan.
 - R-25 PASS. Pemeriksaan axe pada dialog, halaman login dan panel tiap peran mencakup kontras teks.
 - R-26 PASS. Pilihan peran mengubah rute, filter mengubah daftar dan tombol Check assignments membaca ulang penugasan.
-- R-27 PASS. Registry yang gagal menampilkan Retry. Pengguna tanpa program mendapat Create program. Antrean yang belum selesai dibaca menampilkan status pemuatan.
+- R-27 PASS. Registry yang gagal menampilkan Retry. Customer tanpa program mendapat Create program. Triager tanpa penugasan bisa memeriksa undangan. Antrean yang belum selesai dibaca menampilkan status pemuatan.
 - R-28 PASS. Bantuan muncul sesuai masalah wallet atau penugasan. Halaman baru tidak berisi FAQ.
 - R-32 PASS. Tab memindahkan fokus, Enter membuka tindakan dan Escape menutup menu. Fokus terlihat melalui garis luar dan berpindah ke panel setelah tombol asal hilang.
 - R-33 PASS. Komponen dan aturan CSS ditulis langsung di berkas sumber.

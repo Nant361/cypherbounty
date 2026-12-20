@@ -1,5 +1,6 @@
 import Image from "next/image";
 import Link from "next/link";
+import { HomeCreateLink } from "@/components/public-actions";
 import { RolePreview } from "@/components/role-preview";
 import styles from "./overview.module.css";
 
@@ -13,7 +14,7 @@ export default function Home() {
           Anyone can verify a payout on BSC Testnet without seeing the amount.</p>
         <div className={styles.actions}>
           <Link href="/programs" prefetch={false} className="btn">Explore bounties</Link>
-          <Link href="/programs/new" prefetch={false} className="link">Create program</Link>
+          <HomeCreateLink/>
         </div>
       </div>
       <div className={styles.art}>

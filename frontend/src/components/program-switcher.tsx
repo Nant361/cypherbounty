@@ -5,7 +5,7 @@ import { useEffect } from "react";
 import { programPath, short, type Project } from "@shared/program";
 import { useCatalog, useProject, ProjectContext, useProgram } from "@/lib/use-program";
 import { rememberProgram } from "@/lib/program-memory";
-import { roleFor, roleNames } from "@/lib/roles";
+import { loginForAssignment, roleFor, roleNames } from "@/lib/roles";
 import { useIdentity } from "./wallet";
 import { Back, Retry } from "./common";
 
@@ -60,14 +60,17 @@ function AssignmentUnavailable({ retry }: { retry: () => void }) {
 export function ProgramSwitcher({ page }: { page: keyof typeof titles }) {
   const current = useProject();
   const catalog = useCatalog();
-  const { account } = useIdentity();
+  const { account, login } = useIdentity();
   const router = useRouter();
   const registered = catalog.data ?? [];
   const all = registered.some(p => p.address === current.address) ?
     registered.map(p => p.address === current.address ? current : p) : [current, ...registered];
   const options = all.filter(p => {
     if (p.address === current.address || !account) return true;
-    if (page === "workspace") return !!roleFor(p, account);
+    if (page === "workspace") {
+      const role = roleFor(p, account);
+      return role && loginForAssignment(role) === login;
+    }
     if (page === "customer" || page === "triage") return roleFor(p, account) === page;
     return true;
   });

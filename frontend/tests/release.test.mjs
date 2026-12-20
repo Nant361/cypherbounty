@@ -28,7 +28,8 @@ async function open(t, wallet) {
       errors.push(method);
       throw new Error("No wallet operations allowed");
     });
-    await page.route(origin+"/api/auth/session", route => route.fulfill({json:{wallet}}));
+    const role = wallet === relay.owner ? "customer" : "researcher";
+    await page.route(origin+"/api/auth/session", route => route.fulfill({json:{wallet,role}}));
   }
   t.after(async () => { await context.close(); assert.deepEqual(errors,[]); });
   return page;
@@ -159,7 +160,7 @@ test("sponsor prepares only missing test tokens and can reuse the wrapped amount
   const code = "0x123456";
   const project = {...relay.policy,owner:relay.owner,address:relay.vault,runtimeHash:keccak256(code),triagerEpoch:1};
   const state = {phase:"Draft",project,pending:null};
-  await page.route(origin+"/api/auth/session",route=>route.fulfill({json:{wallet:project.owner}}));
+  await page.route(origin+"/api/auth/session",route=>route.fulfill({json:{wallet:project.owner,role:"customer"}}));
   await page.route(origin+"/api/programs",route=>route.fulfill({json:[project]}));
   await page.route(endpoint,route=>route.fulfill({json:state}));
   await page.route(endpoint+"/keys",route=>route.fulfill({json:{own:null,reviewer:null}}));

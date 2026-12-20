@@ -7,11 +7,11 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { parseAmount } from "@chain/src/input";
 import { days, explorer, programApi, programPath, sandbox, short, type Activity, type Program, type Project } from "@shared/program";
 import { useCatalog, useProgram, useProject } from "@/lib/use-program";
-import { roleActions, roleFor, rolePath } from "@/lib/roles";
+import { loginForAssignment, roleActions, roleFor, roleNames, rolePath } from "@/lib/roles";
 import { programSearch, replaceProgramView, useProgramLocation } from "@/lib/program-location";
 import type { Publication } from "@shared/correspondence";
 import { api } from "@/lib/api";
-import { useIdentity } from "./wallet";
+import { usePublicActions } from "./public-actions";
 import { Back, CopyAddress, Empty, Retry, USDC } from "./common";
 import { ExampleCatalog } from "./example-catalog";
 import { intake } from "./intake";
@@ -33,27 +33,47 @@ function Facts({ program }: { program?: Program }) {
   </dl>;
 }
 
-function Summary({ program, unavailable, checking, refresh }: {
+type SummaryProps = {
   program?: Program; unavailable: boolean; checking: boolean; refresh: () => void;
-}) {
+};
+
+function ProgramAction({ program, unavailable, checking, refresh }: SummaryProps) {
   const project = useProject();
-  const { account } = useIdentity();
-  const manages = roleFor(project, account);
-  const blocked = program && intake(program, project);
+  const { account, ready, role, canResearch } = usePublicActions();
+  if (!ready || !program) return <button className="btn wide" disabled>
+    {unavailable ? "Intake unavailable" : "Checking program…"}
+  </button>;
+  const assignment = roleFor(project, account);
+  if (assignment && loginForAssignment(assignment) === role) return <>
+    <Link className="btn wide" href={rolePath(project, assignment)}>{roleActions[assignment]}</Link>
+    <p className="secure"><LockKeyhole size={15} />
+      {assignment === "nominee" ? roleNames[assignment] : roleNames[assignment] + " access"}</p>
+  </>;
+  const blocked = intake(program, project);
+  if (assignment || (!canResearch && !blocked)) return <>
+    <Link className="btn secondary wide" href="/login">Choose another role</Link>
+    <p className="secure">{assignment === "nominee" ? "Choose Triager to review your invitation." :
+      assignment ? "This wallet manages the program." : "Only researchers can submit reports."}</p>
+  </>;
+  return <>
+    {blocked && (program.phase === "Open" || program.phase === "Draft") ?
+      <button className="btn secondary wide" disabled={checking} onClick={refresh}>
+        <RefreshCw size={16} aria-hidden/>{checking ? "Checking…" : "Check again"}
+      </button> :
+      !blocked && canResearch ? <Link className="btn wide" href={programPath(project,"submit")}>Submit report</Link> :
+      <button className="btn wide" disabled>Intake closed</button>}
+    <p className="secure"><LockKeyhole size={15} />{blocked?.message ?? "Encrypted before upload"}</p>
+  </>;
+}
+
+function Summary(props: SummaryProps) {
+  const project = useProject();
   return <aside className="summary">
     <h2>Maximum reward · Testnet</h2>
     <div className={"price" + (project.cap.length > 5 ? " long-price" : "")}>
-      <USDC /><strong>{program?.cap ?? project.cap}</strong><span>cUSDCMock</span></div>
-    {manages ? <Link className="btn wide" href={rolePath(project, manages)}>{roleActions[manages]}</Link> :
-      blocked && (program?.phase === "Open" || program?.phase === "Draft") ?
-        <button className="btn secondary wide" disabled={checking} onClick={refresh}>
-          <RefreshCw size={16} aria-hidden/>{checking ? "Checking…" : "Check again"}
-        </button> :
-      program?.phase === "Open" ? <Link className="btn wide" href={programPath(project,"submit")}>Submit report</Link> :
-      <button className="btn wide" disabled>{program ? "Intake closed" : unavailable ? "Intake unavailable" : "Checking program…"}</button>}
-    <p className="secure"><LockKeyhole size={15} />{manages ? account === project.owner ? "Customer access" :
-      account === project.nominee ? "Triager invitation" : "Triager access" : blocked?.message ?? "Encrypted before upload"}</p>
-    <Facts program={program}/>
+      <USDC /><strong>{props.program?.cap ?? project.cap}</strong><span>cUSDCMock</span></div>
+    <ProgramAction {...props}/>
+    <Facts program={props.program}/>
   </aside>;
 }
 
@@ -232,14 +252,14 @@ function ProgramItem({ project, search, read }: Row & { read: ReadStatus }) {
 }
 
 function ProgramRow({ project, search, data, retry }: Row & { data?: Program; retry?: () => void }) {
-  const { account } = useIdentity();
+  const { account, role } = usePublicActions();
   const current = data?.project ?? project;
-  const role = current.owner === account ? "Customer" : current.triager === account ? "Triager" :
-    account && current.nominee === account ? "Nominee" : null;
+  const assignment = roleFor(current, account);
+  const label = assignment && loginForAssignment(assignment) === role ? roleNames[assignment] : null;
   return <li>
     <Link className={"item program-item " + catalog.row} href={programPath(project) + search}>
       <span className="grow"><strong>{project.title}</strong>
-        <small><code>{short(project.address)}</code> · V{project.version ?? 1}{role && " · " + role}</small></span>
+        <small><code>{short(project.address)}</code> · V{project.version ?? 1}{label && " · " + label}</small></span>
       <span className={catalog.terms}>
         <span className={catalog.reward}><span className={catalog.prefix}>Up to </span>{project.cap} cUSDCMock</span>
         {retry ? <span className="muted">Unavailable</span> : <Phase program={data} project={current}/>}
@@ -299,27 +319,32 @@ function useOpenPrograms(projects: Project[] | undefined, enabled: boolean, read
 
 const mineKey = "cb-catalog:97:mine";
 export function Catalog() {
-  const { account, isReconnecting } = useIdentity();
+  const { account, ready, role, canCreate } = usePublicActions();
   const { data, error, refetch, isFetching } = useCatalog();
   const view = useProgramLocation();
   const { query,version,sort,page,open } = view;
   const [mineFor,setMineFor] = useState(() => {
     try { return sessionStorage.getItem(mineKey); } catch { return null; }
   });
-  const mine = view.mine && !!account && mineFor === account;
+  const filterOwner = account && (role === "customer" || role === "triager") ? account + ":" + role : undefined;
+  const mine = view.mine && !!filterOwner && mineFor === filterOwner;
   useEffect(() => {
-    if (view.mine && !mine && !isReconnecting) replaceProgramView({ ...view, mine:false, page:0 });
-  }, [view,mine,isReconnecting]);
+    if (view.mine && !mine && ready) replaceProgramView({ ...view, mine:false, page:0 });
+  }, [view,mine,ready]);
   const cache = useQueryClient();
   const [read] = useState(() => statusReader(cache));
   const statuses = useOpenPrograms(data,open && !error,read);
   const list = useRef<HTMLUListElement>(null);
   if (error) return <ExampleCatalog retry={refetch} busy={isFetching}/>;
   const keyword = query.trim().toLowerCase();
-  const matches = (data ?? []).filter(p =>
-    (!version || String(p.version ?? 1) === version) &&
-    (!mine || p.owner === account || p.triager === account || p.nominee === account) &&
-    [p.title, p.address, ...p.scope].some(s => s.toLowerCase().includes(keyword)));
+  const matches = (data ?? []).filter(p => {
+    if (version && String(p.version ?? 1) !== version) return false;
+    if (mine) {
+      const assignment = roleFor(statuses.data?.[p.address]?.project ?? p,account);
+      if (!assignment || loginForAssignment(assignment) !== role) return false;
+    }
+    return [p.title, p.address, ...p.scope].some(s => s.toLowerCase().includes(keyword));
+  });
   const checking = open && !statuses.data;
   const incomplete = open && !!statuses.data && matches.some(p => !statuses.data[p.address]);
   const results = open ? matches.filter(project => {
@@ -346,7 +371,7 @@ export function Catalog() {
   }
   return <div className="page stack">
     <div className="between"><h1>Programs</h1>
-      {data && <Link className="btn" href="/programs/new"><Plus size={17}/>Create program</Link>}
+      {canCreate && data && <Link className="btn" href="/programs/new"><Plus size={17}/>Create program</Link>}
     </div>
     <p>Compare reward limits on BSC Testnet. Open a program to check its scope and rules.</p>
     <div className={catalog.filters}>
@@ -367,9 +392,9 @@ export function Catalog() {
           results.length + (results.length === 1 ? " program" : " programs")}</p>
         {(query || version || mine || open || sort !== "registry") && <button className="link" onClick={clear}>Clear filters</button>}
       </div>
-      {account && <button className="btn secondary" aria-pressed={mine} onClick={() => {
-        setMineFor(account);
-        try { sessionStorage.setItem(mineKey,account); } catch { /* Keep filtering available in memory. */ }
+      {filterOwner && <button className="btn secondary" aria-pressed={mine} onClick={() => {
+        setMineFor(filterOwner);
+        try { sessionStorage.setItem(mineKey,filterOwner); } catch { /* Keep filtering available in memory. */ }
         update({ mine:!mine });
       }}>
         {mine ? "Show all programs" : "My programs"}</button>}
@@ -393,6 +418,6 @@ export function Catalog() {
       </nav>}
     </> : <Empty title="No matching programs">
       {open ? "Clear Open only to include programs that aren’t accepting reports." :
-        mine ? "This wallet has no matching customer or triager assignments." : "Try another name, escrow address, scope or version."}</Empty>)}
+        mine ? "This wallet has no matching programs in this role." : "Try another name, escrow address, scope or version."}</Empty>)}
   </div>;
 }

@@ -60,7 +60,9 @@ npm run web:index
 
 Open [Programs](http://127.0.0.1:3097/programs). Sandbox is built in. The optional seed and index commands validate public data over RPC and import public history for Lab and Relay. They cannot recover report contents, private keys or signed-in sessions.
 
-On the homepage, select **Log in** and choose a role. A [Researcher](http://127.0.0.1:3097/login/researcher) tracks reports, a [Customer](http://127.0.0.1:3097/login/customer) funds a program and a [Triager](http://127.0.0.1:3097/login/triager) reviews submissions. Then connect your wallet and sign the login message. **My work** lists the dashboards and invitations available to the signed-in wallet. The customer is the escrow `owner`, called the sponsor in the [contract comments](backend/contracts/src/ProgramEscrowV2.sol#L11).
+On the homepage, select **Log in** and choose a role. A [Researcher](http://127.0.0.1:3097/login/researcher) submits reports and claims rewards, a [Customer](http://127.0.0.1:3097/login/customer) creates and funds programs and a [Triager](http://127.0.0.1:3097/login/triager) reviews assigned submissions. Then connect your wallet and sign the login message.
+
+**My work** shows only the active role. Use **Choose another role** to switch with the same wallet. Only a Customer session can register a new program. Managing an existing program still requires the assigned wallet. The customer is the escrow `owner`, called the sponsor in the [contract comments](backend/contracts/src/ProgramEscrowV2.sol#L11).
 
 To run a new case, follow [the three-role exercise](frontend/docs/judges.md#try-a-new-program) with your own test wallets. This path sends testnet transactions. You can inspect the existing examples without sending any.
 

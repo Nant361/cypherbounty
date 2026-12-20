@@ -277,7 +277,10 @@ test("interrupted key registration waits for intake and supports a guarded reset
   const challenge = createSiweMessage({address:author.address, chainId:97, scheme:"http",
     domain:new URL(origin).host, version:"1", uri:origin, nonce:randomBytes(16).toString("hex")});
   await page.route(origin+"/api/auth/nonce",r=>r.fulfill({json:{message:challenge}}));
-  await page.route(origin+"/api/auth/verify",r=>r.fulfill({json:{wallet:author.address}}));
+  await page.route(origin+"/api/auth/verify",r=>{
+    assert.equal(r.request().postDataJSON().role,"researcher");
+    return r.fulfill({json:{wallet:author.address,role:"researcher"}});
+  });
   await injectWallet(page, author.address, async (method, [hex, from]) => {
     assert.equal(method,"personal_sign");
     assert.ok(isAddressEqual(from,author.address));
@@ -290,7 +293,7 @@ test("interrupted key registration waits for intake and supports a guarded reset
   });
   const registration = Promise.withResolvers();
   const context = page.context();
-  await context.route(origin+"/api/auth/session",route=>route.fulfill({json:{wallet:author.address}}));
+  await context.route(origin+"/api/auth/session",route=>route.fulfill({json:{wallet:author.address,role:"researcher"}}));
   await context.route(origin+"/api/program",route=>route.fulfill({json:{phase:"Open",keyRegistered}}));
   await context.route(origin+"/api/keys",async route=>{
     if (route.request().method()==="POST") {
@@ -419,7 +422,7 @@ test("interrupted registration keeps the local key if the server now reports it 
   const requests = [];
   await injectWallet(page,address,async method => { requests.push(method); throw Error("Signing disabled"); });
   await page.addInitScript(name => localStorage.setItem(name,"synthetic-key-marker"),storage);
-  await page.route(origin+"/api/auth/session",route=>route.fulfill({json:{wallet:address}}));
+  await page.route(origin+"/api/auth/session",route=>route.fulfill({json:{wallet:address,role:"researcher"}}));
   await page.route(origin+"/api/program",route=>route.fulfill({json:{phase:"Open",keyRegistered:true}}));
   await page.route(origin+"/api/keys",route=>route.fulfill({json:{
     own:registered ? {wallet:address} : null,reviewer:{wallet:deployed.accounts.triager},
@@ -454,10 +457,14 @@ test("wrong network, SIWE, account switch and disconnect clear private state wit
   await signIn(page);
   await page.getByText("No reports yet").waitFor();
   const nav = page.getByRole("navigation",{name:"Main"});
-  await button(nav,"Projects").click();
-  await link(nav,"Workspace").click();
-  await page.getByText("Researcher wallet",{exact:true}).waitFor();
-  await link(page,"View my reports").click();
+  assert.equal(await button(nav,"Projects").count(),0);
+  await page.goto(origin+"/workspace");
+  await link(page.locator("main"),"Choose another role").waitFor();
+  assert.equal(await link(page,"Create program").count(),0);
+  await button(nav,"My work").click();
+  assert.equal(await link(nav,"Create program").count(),0);
+  assert.equal(await link(nav,"Workspace").count(),0);
+  await link(nav,"My reports").click();
   await page.getByText("No reports yet").waitFor();
   const logout = page.waitForResponse(origin+"/api/auth/logout");
   await page.evaluate(address => window.testSwitchAccount(address), two.address);

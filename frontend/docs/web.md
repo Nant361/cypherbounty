@@ -29,9 +29,11 @@ Ganti `{vault}` dengan alamat escrow. **Customer** adalah pemilik program (`owne
 
 Setelah membuat program, pilih **Open customer dashboard** untuk melihat langkah pendanaan dan penyiapan kunci. **Copy workspace link** tetap membuka tautan undangan sesuai penugasan wallet penerima.
 
-Jika sesi sudah aktif, [`/work`](http://127.0.0.1:3097/work) membuka dashboard researcher untuk wallet tanpa penugasan. Jika ada satu penugasan atau undangan, aplikasi langsung membukanya. Jika ada beberapa, pilih program dan peran. Buka menu **My work** untuk berpindah dashboard atau melihat undangan. Pilih **Choose another role** untuk kembali ke pilihan peran.
+Menu **My work** dan [`/work`](http://127.0.0.1:3097/work) mengikuti peran aktif. Researcher langsung masuk ke dashboard laporan. Customer melihat program miliknya. Triager melihat penugasan dan undangannya. Jika hanya ada satu program yang cocok, aplikasi langsung membukanya.
 
-Tautan [`/workspace`](http://127.0.0.1:3097/workspace) dan `/programs/{vault}/workspace` tetap berlaku untuk undangan triager dan tautan lama. **Projects** mengingat program terakhir per wallet di tab tersebut. Tautan langsung ke escrow lain tetap didahulukan. Periksa nama dan alamat pendek program sebelum melanjutkan.
+Untuk berganti peran dengan wallet yang sama, pilih **My work** → **Choose another role**. Selama sesi masih berlaku, kamu cukup memilih peran baru tanpa tanda tangan kedua. Tautan ke halaman peran lain meminta konfirmasi sebelum menampilkan isinya. Jika peran berubah di tab lain, periksa kembali peran aktif sebelum melanjutkan.
+
+Tautan [`/workspace`](http://127.0.0.1:3097/workspace) dan `/programs/{vault}/workspace` tetap berlaku untuk undangan triager dan tautan lama. Hanya Triager yang bisa menerima undangan dari wallet tujuan. Pilihan peran di aplikasi tidak mengubah penugasan di escrow. Periksa nama dan alamat pendek program sebelum melanjutkan.
 
 Di dashboard researcher, pilih ID laporan untuk membuka detail, **Renew consent** untuk memperbarui izin atau **Claim reward** untuk meninjau klaim. Dari halaman laporan atau reward satu program, pilih **All my programs** untuk kembali.
 
@@ -43,7 +45,7 @@ Jika browser ponsel tidak mendeteksi wallet, pilih **Copy page link** dan tempel
 
 Cocokkan alamat situs lengkap, termasuk `http://` dan port, dengan tab yang sedang dibuka. Pesan login berlaku lima menit dan tidak memerlukan gas. Jika ada permintaan yang masih menunggu, selesaikan atau batalkan di wallet sebelum mencoba lagi. Jika sesi tidak tersimpan, periksa izin cookie untuk alamat itu. Gunakan alamat yang sama selama pengujian karena `localhost` dan `127.0.0.1` memiliki sesi masing-masing.
 
-Jika **No programs yet** muncul, pilih **Create program** atau hubungkan wallet pemilik program. Jika **No triage assignments** muncul, periksa wallet tujuan undangan lalu pilih **Check assignments**. **Researcher wallet** berarti login berhasil dan akun itu tidak mengelola program yang dipilih. Buka **View my reports** atau pilih program yang kamu kelola.
+Jika **No programs yet** muncul, pilih **Create program** atau hubungkan wallet pemilik program. Jika **No triage assignments** muncul, periksa wallet tujuan undangan lalu pilih **Check assignments**. Jika muncul **No assignment for this wallet**, buka **My work** untuk memilih program lain atau hubungkan wallet yang ditugaskan.
 
 ## Buat program sendiri
 
@@ -130,12 +132,13 @@ Rute program memakai awalan `/api/programs/{vault}`. Sandbox juga melayani awala
 
 | Rute | Fungsi |
 | --- | --- |
-| `POST /api/auth/nonce`, `POST /api/auth/verify`, `GET /api/auth/session`, `POST /api/auth/logout` | SIWE sekali pakai, sesi satu jam, logout |
+| `POST /api/auth/nonce`, `POST /api/auth/verify`, `GET /api/auth/session`, `POST /api/auth/logout` | Kirim `signature` dan `role` saat verifikasi SIWE. Sesi satu jam menyimpan wallet dan peran aktif. Sesi lama tanpa peran memerlukan login ulang setelah migrasi 005. |
+| `POST /api/auth/role` | Kirim `role` berupa `researcher`, `customer` atau `triager`. Perpindahan peran mempertahankan masa berlaku sesi. |
 | `GET /api/programs`, `POST /api/programs` | Katalog publik dan pendaftaran deployment oleh customer |
 | `GET /api/dashboard` | Ringkasan laporan penulis lintas program setelah login, tanpa isi, nominal, kunci atau tanda tangan. Referensi reward hanya dikirim setelah laporan diterima. |
 | `GET /api/programs/{vault}` | Snapshot escrow dan peran terkonfirmasi |
 | `GET /activity?page=0`, `POST /receipts` | Maksimal 20 event per halaman, header `X-CB-Activity-More` atau `X-CB-Activity-Partial`, verifikasi pointer transaksi |
-| `GET /keys`, `POST /keys`, `POST /keys/approve` | Kunci publik dan persetujuan fingerprint |
+| `GET /keys`, `POST /keys`, `POST /keys/approve` | Kunci publik dan persetujuan fingerprint. Researcher memakai `GET /keys?view=own` untuk memulihkan draf lokal setelah menerima penugasan baru. Hanya kunci publik milik wallet itu yang dikirim. |
 | `POST /reports`, `GET /reports?view=mine` | Pengiriman dan metadata milik penulis |
 | `GET /reports?view=inbox`, `GET /reports/{id}?view=inbox` | Metadata triager aktif dan ciphertext satu laporan. Penulis memakai `view=mine` untuk detailnya. |
 | `GET /reports?view=funding`, `GET /reports?view=rewards` | Metadata laporan eligible untuk customer dan researcher. UI membaca status reward dari kontrak. |

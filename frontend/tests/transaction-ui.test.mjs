@@ -31,7 +31,7 @@ test("a saved claim stays locked until a confirmed cancellation and gas checks n
     if (url.origin === origin) {
       if (!url.pathname.startsWith("/api/")) return route.continue();
       const result = {
-        "/api/auth/session": { wallet },
+        "/api/auth/session": { wallet, role: "researcher" },
         "/api/programs": [sandbox],
         "/api/program": { phase: "Open", pending: null, timestamp: 100, cap: "100", settlement: 172800 },
         "/api/reports": [{ id: "12345678-1234-4333-8222-123456789abc", author: wallet, state: "Accepted", awardId: tx }],

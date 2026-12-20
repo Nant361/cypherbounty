@@ -8,7 +8,8 @@ import { chain } from "@shared/network";
 import { approvalStatement, escrowAt, keyStatement, reviewOpen, sandbox, type Project } from "@shared/program";
 import { snapshot } from "./chain";
 import { db } from "./db";
-import { json, Problem, rateLimit, signature } from "./request";
+import { authorizedCase } from "./lifecycle";
+import { json, Problem, rateLimit, requireRole, signature, type LoginRole } from "./request";
 
 const consent = z.strictObject({
   awardId: z.string().regex(/^0x[0-9a-f]{64}$/).refine(v => v !== zeroHash).transform(v => v as Hex),
@@ -19,10 +20,19 @@ const report = z.strictObject({
   id: z.uuid(), consent, ciphertext: z.string().max(maxEnvelope).startsWith("-----BEGIN PGP MESSAGE-----"),
 });
 
-export async function keysFor(wallet: Address, project = sandbox) {
+export async function keysFor(wallet: Address, project = sandbox, role?: LoginRole) {
   const { address, triager } = project;
+  if (role) {
+    // Preserve access to a researcher's own report after a triager rotation.
+    if (role === "researcher" && wallet === triager) {
+      const authored = await db.query("SELECT 1 FROM reports WHERE vault=$1 AND author=$2 LIMIT 1", [address, wallet]);
+      if (!authored.rowCount) throw new Problem(403, "Use Triager to view the program keys.");
+    } else {
+      requireRole(role, wallet === project.owner ? "customer" : wallet === triager ? "triager" : "researcher");
+    }
+  }
   const [own, reviewer] = await Promise.all([registered(address, wallet), registered(address, triager)]);
-  const sponsor = wallet === triager ? await registered(address, project.owner) : null;
+  const sponsor = wallet === triager && role !== "researcher" ? await registered(address, project.owner) : null;
   return json({ own, reviewer, ...(sponsor ? { sponsor } : {}) });
 }
 
@@ -88,7 +98,9 @@ async function verifyConsent(account: Address, input: z.infer<typeof consent>, v
 
 export async function submit(wallet: Address, data: unknown, project = sandbox, rpc = chain) {
   const { owner, triager, address: vault } = project;
-  if (wallet === owner || wallet === triager) throw new Problem(403, "Use a separate researcher wallet.");
+  if (wallet === owner || wallet === triager || wallet === project.nominee) {
+    throw new Problem(403, "Use a separate researcher wallet.");
+  }
   const { id, ciphertext, consent: signed } = report.parse(data);
   await rateLimit(wallet, "submit");
   const sealed = await sealedFor(ciphertext, project, wallet, triager, true);
@@ -177,6 +189,8 @@ export async function updateReport(wallet: Address, reportId: string, action: st
     return json({ id, state });
   }
   if (action === "consent") {
+    const row = await authorizedCase(wallet, project, id);
+    if (row.author !== wallet) throw new Problem(403, "Only the researcher can renew reward consent.");
     const signed = consent.parse(data);
     await verifyConsent(wallet, signed, vault);
     if (!reviewOpen(await snapshot(project, rpc))) throw new Problem(409, "The review window has ended.");

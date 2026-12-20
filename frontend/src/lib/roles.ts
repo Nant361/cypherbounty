@@ -7,25 +7,31 @@ export const logins = {
   triager: { title: "Triager", description: "Review assigned reports and authorize rewards." },
 } as const;
 export type Login = keyof typeof logins;
+// Next resolves dynamic route parameters before passing them to the page.
+// Apply the same access rule to an encoded section and its plain URL.
+export function routeSection(pathname: string) {
+  const last = pathname.replace(/\/+$/, "").split("/").at(-1) ?? "";
+  try { return decodeURIComponent(last); } catch { return last; }
+}
 export function loginForPath(pathname: string): Login | undefined {
-  const section = pathname.split("/").at(-1);
-  if (pathname === "/programs/new" || section === "customer" || section === "sponsor") return "customer";
+  const section = routeSection(pathname);
+  if (section === "new" || section === "customer" || section === "sponsor") return "customer";
   if (section === "triage" || section === "triager") return "triager";
-  if (["researcher","dashboard","submit","reports","rewards"].includes(section ?? "")) return "researcher";
+  if (["researcher","dashboard","submit","reports","rewards"].includes(section)) return "researcher";
 }
 
 // Keep the local workflow only when the chosen role can use this page.
 export function continueHere(pathname: string, login: Login) {
-  if (pathname.endsWith("/workspace")) return login !== "researcher";
+  if (routeSection(pathname) === "workspace") return login !== "researcher";
   return loginForPath(pathname) === login;
 }
 
-export type LoginChoice = { path: string; role: Login };
+export type LoginChoice = { role: Login };
 const resumeKey = "cb-login-role:97";
 export function returningLogin(): LoginChoice | undefined {
   try {
     const value = JSON.parse(sessionStorage.getItem(resumeKey) ?? "null");
-    if (typeof value?.path === "string" && Object.hasOwn(logins,value.role)) return value;
+    if (typeof value?.role === "string" && Object.hasOwn(logins,value.role)) return {role:value.role};
   } catch { /* A new tab or blocked storage always starts at role selection. */ }
 }
 
@@ -38,6 +44,9 @@ export function rememberLogin(choice?: LoginChoice) {
 
 export const roleNames = { customer: logins.customer.title, triage: logins.triager.title, nominee: "Triager invitation" } as const;
 export type Role = keyof typeof roleNames;
+export function loginForAssignment(role: Role): Login {
+  return role === "customer" ? "customer" : "triager";
+}
 export const roleActions = {
   customer: "Open customer dashboard", triage: "Open triager dashboard", nominee: "Review invitation",
 } as const;
@@ -74,14 +83,12 @@ export function workItems(projects: Project[], account: Address): Assignment[] {
   return result;
 }
 
-export function forLogin(items: Assignment[], login?: Login) {
-  if (!login) return items;
-  if (login === "researcher") return [];
-  return items.filter(({role}) => login === "customer" ? role === "customer" : role === "triage" || role === "nominee");
+export function forLogin(items: Assignment[], login: Login) {
+  return items.filter(({role}) => loginForAssignment(role) === login);
 }
 
-export function workDestination(items: Assignment[], login?: Login) {
-  if (login === "researcher" || (!login && !items.length)) return "/dashboard";
+export function workDestination(items: Assignment[], login: Login) {
+  if (login === "researcher") return "/dashboard";
   const matches = forLogin(items, login);
   if (matches.length === 1) return rolePath(matches[0].project, matches[0].role);
 }

@@ -38,7 +38,7 @@ async function home(t, groups, drafts = []) {
     if (url.origin !== origin) return route.abort();
     if (!url.pathname.startsWith("/api/")) return route.continue();
     switch (url.pathname) {
-      case "/api/auth/session": return route.fulfill({json:{wallet:account}});
+      case "/api/auth/session": return route.fulfill({json:{wallet:account,role:"researcher"}});
       case "/api/auth/logout": return route.fulfill({json:{}});
       case "/api/programs": return route.fulfill({json:[sandbox,other]});
       case "/api/dashboard": return route.fulfill({json:groups});

@@ -82,7 +82,9 @@ test("a signed report survives rotation, review, remediation, payout eligibility
   const ciphertext = await sealReport(id,awardId,author.address,fields,a.key,savedKey,first);
   await submit(author.address,{id,ciphertext,consent:{awardId,nonce:"1",deadline,signature}},first,rpcFor(first));
   const one = async (account,p,view="mine") => (await reports(account.address,view,p,id)).json();
-  const context = async (account) => (await caseContext(account.address,rotated,id)).json();
+  const context = async (account,role = account === sponsor ? "customer" :
+    account === next || account === original ? "triager" : "researcher") =>
+    (await caseContext(account.address,rotated,id,role)).json();
   const reviewer = async (account,p) => (await reports(account.address,"inbox",p)).json();
   assert.equal((await reviewer(original,first))[0].ciphertext,null);
   assert.equal((await openReport(await one(original,first,"inbox"),b.key,first)).files[0].data===files[0].data,true);
@@ -144,6 +146,9 @@ test("a signed report survives rotation, review, remediation, payout eligibility
     await assert.rejects(openMessage(randomUUID(),vault,writer.notes[0],a.key));
     await assert.rejects(context(original),{status:404});
     await assert.rejects(context(other),{status:404});
+    await assert.rejects(context(next,"researcher"),{status:403});
+    await assert.rejects(context(sponsor,"triager"),{status:403});
+    await assert.rejects(context(author,"customer"),{status:403});
     assert.ok(!JSON.stringify(owner).includes(fields.title));
   });
 
@@ -220,7 +225,7 @@ test("a signed report survives rotation, review, remediation, payout eligibility
   });
 
   await t.test("restore a signed report and disclosure without reviving sessions or login challenges",async()=>{
-    await db.query("INSERT INTO sessions VALUES('fixture',$1,'local',now()+interval '1 hour')",[author.address]);
+    await db.query("INSERT INTO sessions VALUES('fixture',$1,'local',now()+interval '1 hour','researcher')",[author.address]);
     await db.query("INSERT INTO challenges VALUES('fixture',$1,'nonce','message','local',now()+interval '1 hour')",[author.address]);
     const tx = word(), block = word();
     await db.query("INSERT INTO index_checkpoints VALUES($1,1234,$2)",[vault,block]);

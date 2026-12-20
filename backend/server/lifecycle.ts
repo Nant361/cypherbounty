@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { Address } from "viem";
 import { accepted, type Project, type Review } from "@shared/program";
 import { db } from "./db";
-import { json, Problem, rateLimit } from "./request";
+import { json, Problem, rateLimit, requireRole, type LoginRole } from "./request";
 import { registered, sealedFor } from "./keys";
 import { maxEnvelope } from "./envelope";
 import { mergeEvidence } from "./proof";
@@ -25,8 +25,10 @@ export async function authorizedCase(wallet: Address, project: Project, id: stri
   return row;
 }
 
-export async function caseContext(wallet: Address, project: Project, id: string) {
+export async function caseContext(wallet: Address, project: Project, id: string, role: LoginRole) {
   const row = await authorizedCase(wallet, project, id);
+  // A former author who later became a triager still owns their earlier report.
+  requireRole(role, row.author === wallet ? "researcher" : row.reviewer ? "triager" : "customer");
   const partner = row.author === wallet ? project.owner : row.reviewer ? project.owner : row.author;
   const parties = !row.reviewer && accepted(row.state);
   const [events, notes, key, draft] = await Promise.all([

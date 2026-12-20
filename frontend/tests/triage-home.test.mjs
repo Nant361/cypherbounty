@@ -28,7 +28,7 @@ async function triage(t, states, { path = "/triage", program, setup } = {}) {
     errors.push(new URL(route.request().url()).pathname);
     return route.abort();
   });
-  await page.route(origin + "/api/auth/session", route => route.fulfill({ json: { wallet: fixture.wallet } }));
+  await page.route(origin + "/api/auth/session", route => route.fulfill({ json: { wallet: fixture.wallet, role:"triager" } }));
   await page.route(origin + "/api/programs", route => route.fulfill({ json: [sandbox] }));
   await page.route(origin + "/api/program", route => route.fulfill({ json: {
     phase: "Open", block: "100", timestamp: Math.floor(Date.now() / 1000), pending: null,

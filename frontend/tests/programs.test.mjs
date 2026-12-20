@@ -249,7 +249,7 @@ test("connecting with a wallet draft keeps guest edits independent across reload
   const page=await open(t);
   const calls = [];
   await injectWallet(page,account,async method=>{calls.push(method);throw Error("No signing")});
-  await page.route(origin+"/api/auth/session",route=>route.fulfill({json:{wallet:account}}));
+  await page.route(origin+"/api/auth/session",route=>route.fulfill({json:{wallet:account,role:"customer"}}));
   await page.goto(origin+"/programs/new");
   await ready(page);
   const title = page.locator("input[name=title]");
@@ -307,13 +307,14 @@ test("invalid drafts stop before signing, deployment recovery works after a fail
     if(calls.length===1)throw Error("User rejected the request");
     return hash;
   });
-  await page.route(origin+"/api/auth/session",route=>route.fulfill({json:{wallet:account}}));
+  await page.route(origin+"/api/auth/session",route=>route.fulfill({json:{wallet:account,role:"customer"}}));
+  const created = {...policy,owner:account,address,deployHash:hash};
   await page.route(origin+"/api/programs",async route=>{
-    if(route.request().method()!=="POST")return registryUp ? route.fulfill({json:[sandbox]}) :
+    if(route.request().method()!=="POST")return registryUp ? route.fulfill({json:posts.length>1 ? [sandbox,created] : [sandbox]}) :
       route.fulfill({status:503,json:{error:"Unavailable"}});
     posts.push(route.request().postDataJSON());
     if(posts.length===1) return route.fulfill({status:503,json:{error:"Verification pending."}});
-    return route.fulfill({status:201,json:{...policy,owner:account,address,deployHash:hash}});
+    return route.fulfill({status:201,json:created});
   });
   await page.route(/^https:\/\/bsc-testnet-(?:dataseed\.bnbchain\.org|rpc\.publicnode\.com)\/?$/, async route=>{
     const req=route.request();
@@ -422,9 +423,12 @@ test("invalid drafts stop before signing, deployment recovery works after a fail
   await button(page,"Open navigation menu").click();
   const navigation = page.getByRole("navigation",{name:"Mobile"});
   await button(navigation,"Projects").click();
-  assert.equal(await link(navigation,"Workspace").getAttribute("href"),"/programs/"+address+"/workspace");
-  await navigation.getByText(short(address),{exact:true}).waitFor();
-  await navigation.getByText(policy.title,{exact:true}).waitFor();
+  assert.equal(await link(navigation,"Workspace").count(),0);
+  assert.equal(await link(navigation,"Create program").getAttribute("href"),"/programs/new");
+  await button(navigation,"My work").click();
+  const assignment = navigation.getByRole("link",{name:/^Customer/}).filter({hasText:policy.title});
+  assert.equal(await assignment.getAttribute("href"),"/programs/"+address+"/customer");
+  await assignment.getByText(short(address),{exact:true}).waitFor();
   await page.keyboard.press("Escape");
   assert.deepEqual(posts,[{policy,hash},{policy,hash}]);
   assert.deepEqual(calls,["eth_sendTransaction","eth_sendTransaction"]);

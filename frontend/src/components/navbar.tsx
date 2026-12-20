@@ -8,42 +8,39 @@ import { lastProgramPath, programTitle, rememberProgram } from "@/lib/program-me
 import { purgeExpiredDrafts } from "@/lib/report-draft";
 import { sandbox, short } from "@shared/program";
 import { Bnb, Modal } from "./common";
-import { useIdentity, WalletButton } from "./wallet";
+import { WalletButton } from "./wallet";
+import { usePublicActions } from "./public-actions";
 import { WorkLinks } from "./my-work";
 import styles from "./navbar.module.css";
 
-function sections(program: string, signedIn: boolean) {
+function sections(program: string, { guest, signedIn, canCreate, canResearch }: ReturnType<typeof usePublicActions>,
+  readOnly: boolean) {
+  const projects = [];
+  if (guest) projects.push({ href: program + "/workspace", label: "Workspace", icon: LayoutDashboard });
+  if (canCreate && !readOnly) projects.push({ href: "/programs/new", label: "Create program", icon: Plus });
+  const research = canResearch ? [
+    { href: program + "/reports", label: "My reports", icon: FileText },
+    { href: program + "/rewards", label: "Rewards", icon: Wallet },
+  ] : [];
+  if (!signedIn && canResearch) research.push({ href: "/dashboard", label: "Dashboard", icon: LayoutDashboard });
   return [
-    { name: "Projects", links: [
-      { href: program + "/workspace", label: "Workspace", icon: LayoutDashboard },
-      { href: "/programs/new", label: "Create program", icon: Plus },
-    ] },
-    signedIn ? { name: "My work", links: [
-      { href: program + "/reports", label: "My reports", icon: FileText },
-      { href: program + "/rewards", label: "Rewards", icon: Wallet },
-    ] } : { name: "Researchers", links: [
-      { href: program + "/reports", label: "My reports", icon: FileText },
-      { href: program + "/rewards", label: "Rewards", icon: Wallet },
-      { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
-    ] },
+    { name: "Projects", links: projects },
+    { name: signedIn ? "My work" : "Researchers", links: research },
     { name: "Resources", links: [
       { href: "/demo", label: "Guided demo", icon: Play },
       { href: "/demo/playground", label: "Privacy playground", icon: LockKeyhole },
       { href: "/demo#receipts", label: "Testnet receipts", icon: Receipt },
     ] },
-  ];
-}
-
-function CreateLink({ children }: { children: React.ReactNode }) {
-  // Respect a read-only catalog without starting a registry request on the demo pages.
-  const catalog = useCatalog(false);
-  return catalog.error ? null : children;
+  ].filter(group => group.links.length || group.name === "My work");
 }
 
 type Disclosure = { name: string; hover: boolean; program: string };
 
 export function Navbar({ pathname }: { pathname: string }) {
-  const { account, isReconnecting, signedIn } = useIdentity();
+  const actions = usePublicActions();
+  const { account, ready, guest } = actions;
+  // Read the catalog state without starting registry requests on public demo pages.
+  const catalog = useCatalog(false);
   const scoped = pathname.match(/^\/programs\/0x[a-fA-F0-9]{40}(?=\/|$)/)?.[0];
   const sandboxPage = ["/workspace", "/customer", "/sponsor", "/triage", "/reports", "/rewards", "/submit"].includes(pathname);
   const [mobile, setMobile] = useState(false);
@@ -52,8 +49,8 @@ export function Navbar({ pathname }: { pathname: string }) {
   const menu = useRef<HTMLButtonElement>(null);
   useEffect(() => { purgeExpiredDrafts(); }, []);
   useEffect(() => {
-    if (sandboxPage && !isReconnecting) rememberProgram(account, sandbox.address);
-  }, [account, isReconnecting, sandboxPage]);
+    if (sandboxPage && ready) rememberProgram(account, sandbox.address);
+  }, [account, ready, sandboxPage]);
 
   function show(name: string, hover: boolean) {
     const program = scoped ?? (sandboxPage ? "" : lastProgramPath(account));
@@ -97,7 +94,7 @@ export function Navbar({ pathname }: { pathname: string }) {
   function groups() {
     const program = scoped ?? open?.program ?? "";
     const address = program.slice("/programs/".length) || sandbox.address;
-    return sections(program, signedIn).map(({ name, links }) => {
+    return sections(program, actions, !!catalog.error).map(({ name, links }) => {
       const expanded = open?.name === name;
       const work = name === "My work";
       const id = "nav-" + name.replaceAll(" ", "-");
@@ -122,18 +119,19 @@ export function Navbar({ pathname }: { pathname: string }) {
         <div id={id} className={styles.panel} data-work={work} hidden={!expanded}>
           {expanded && <div className={styles.links}>
             {work && <WorkLinks close={close}/>}
-            {(name === "Projects" || work) && <p className={styles.context} id={id + "-program"}>
+            {((name === "Projects" && guest) || (work && links.length > 0)) && <p className={styles.context} id={id + "-program"}>
               <span>{programTitle(account,address) ?? "Selected program"}</span>
               <code>{short(address)}</code>
             </p>}
-            {links.map(({ href, label, icon: Icon }) => {
-              const item = <Link key={href} href={href} prefetch={false}
+            {links.map(({ href, label, icon: Icon }) =>
+              <Link key={href} href={href} prefetch={false}
                 aria-describedby={work || label === "Workspace" ? id + "-program" : undefined}
                 aria-current={pathname === href ? "page" : undefined} onClick={close}>
                 <Icon size={17} aria-hidden/>{label}
-              </Link>;
-              return href === "/programs/new" ? <CreateLink key={href}>{item}</CreateLink> : item;
-            })}
+              </Link>)}
+            {work && <Link href="/login" prefetch={false} onClick={close}>
+              <ArrowRight size={17} aria-hidden/>Choose another role
+            </Link>}
           </div>}
         </div>
       </div>;

@@ -16,18 +16,18 @@ function withKeyLock<T>(name: string, task: () => Promise<T>) {
   return navigator.locks ? navigator.locks.request(name, task) : task();
 }
 
-export function KeyGate({ session, children, requireReviewer, beforeLock, onLock }: {
+export function KeyGate({ session, children, requireReviewer, beforeLock, onLock, ownOnly = false }: {
   session: Session; children: (key: PrivateKey, reviewer: KeyRecord | null) => ReactNode;
   requireReviewer?: boolean; beforeLock?: RefObject<(() => Promise<boolean>) | null>;
-  onLock?: () => void;
+  onLock?: () => void; ownOnly?: boolean;
 }) {
   const { account, wallet, project } = session;
   const storage = "cipherbounty:pgp:" + project.address + ":" + account;
   const endpoint = programApi(project, "keys");
-  const queryKey = ["keys", project.address, account, project.triagerEpoch];
+  const queryKey = ["keys", project.address, account, project.triagerEpoch, session.login, ownOnly];
   const cache = useQueryClient();
-  const awaitingApproval = project.address !== sandbox.address && account === project.triager;
-  const registry = useQuery({ queryKey, queryFn: () => api<Registry>(endpoint, account),
+  const awaitingApproval = session.login === "triager" && project.address !== sandbox.address && account === project.triager;
+  const registry = useQuery({ queryKey, queryFn: () => api<Registry>(ownOnly ? endpoint + "?view=own" : endpoint, account),
     refetchInterval: q => awaitingApproval && q.state.data?.own && !q.state.data.own.approval ? 30_000 : false });
   const [armor, setArmor] = useState(() => {
     try { return localStorage.getItem(storage); }
@@ -44,6 +44,8 @@ export function KeyGate({ session, children, requireReviewer, beforeLock, onLock
   if (armor === undefined) return <Retry text="Enable local storage to use encrypted report keys." retry={() => location.reload()}/>;
   if (!registry.data) return <p role="status">Checking report keys…</p>;
   const { own, reviewer } = registry.data;
+  if (ownOnly && !own) return <Retry retry={registry.refetch}
+    text="Could not find the original key for this draft. Check your wallet and program." />;
   if (requireReviewer && (!reviewer || (project.address !== sandbox.address && !reviewer.approval))) {
     return <Empty title={reviewer ? "Waiting for customer approval" : "Waiting for the triager’s key"}
       action={<button className="btn secondary" disabled={registry.isFetching} onClick={() => registry.refetch()}>Check again</button>}>

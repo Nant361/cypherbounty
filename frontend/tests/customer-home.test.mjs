@@ -31,7 +31,7 @@ async function customer(t, { path = "/customer", states = [], program = {} } = {
     author: toHex(100 + i, { size: 20 }), awardId: toHex(i + 1, { size: 32 }), created: "2026-12-19T10:00:00Z",
   }));
   const data = {
-    "/api/auth/session": { wallet: sandbox.owner },
+    "/api/auth/session": { wallet: sandbox.owner, role: "customer" },
     "/api/programs": [sandbox],
     "/api/program": { phase: "Open", block: "100", timestamp: 200, refundAfter: 0,
       cap: "100", settlement: 172800, pending: null, keyRegistered: true, ...program },

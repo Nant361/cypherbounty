@@ -14,7 +14,7 @@ import { deployProgram, estimateDeployment, finishDeployment, pendingKey, restor
   type PendingDeployment } from "@/lib/create-program";
 import { Back, CopyAddress, Dialog } from "./common";
 import { CopyPublic } from "./copy-public";
-import { AuthGate, useIdentity } from "./wallet";
+import { AuthGate, requireSessionRole, useIdentity } from "./wallet";
 import { Amount } from "./rewards";
 import { GasBalance } from "./gas-balance";
 
@@ -103,7 +103,7 @@ function Created({ project }: { project: Project }) {
 }
 
 export function CreateProgram() {
-  const { account, wallet, signedIn } = useIdentity();
+  const { account, wallet, signedIn, login } = useIdentity();
   const cache = useQueryClient();
   const registry = useCatalog();
   const [drafts,setDrafts] = useState(() => ({
@@ -174,7 +174,7 @@ export function CreateProgram() {
 
   async function prepare(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!account || !parsed || !signedIn || !wallet || lock.current || pending || review) return;
+    if (!account || !parsed || !signedIn || login !== "customer" || !wallet || lock.current || pending || review) return;
     setValidate(true);
     if (!parsed.success) {
       setError("");
@@ -194,7 +194,7 @@ export function CreateProgram() {
 
   async function confirm() {
     const policy = pending?.policy ?? review?.policy;
-    if (!account || !wallet || !signedIn || !policy || lock.current) return;
+    if (!account || !wallet || !signedIn || login !== "customer" || !policy || lock.current) return;
     lock.current = true;
     setError("");
     try {
@@ -203,6 +203,7 @@ export function CreateProgram() {
         setBusy("Checking the program registry…");
         const check = await registry.refetch();
         if (check.isError || !check.data) return;
+        await requireSessionRole(account, "customer");
         setBusy("Confirm deployment in your wallet…");
         tx = await deployProgram(account, wallet, policy, review.gas);
         setHash(tx); setPending({ policy, hash: tx as Hex }); setReview(undefined);

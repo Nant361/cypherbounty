@@ -205,7 +205,8 @@ function Submission() {
   const manages = !!roleFor(project, account);
   const localOnly = hasDraft && (blocked || manages);
   const form = <AuthGate>{session =>
-    <KeyGate key={session.account + project.address} session={session} requireReviewer={!hasDraft} beforeLock={beforeLock}>
+    <KeyGate key={session.account + project.address} session={session} requireReviewer={!hasDraft}
+      ownOnly={hasDraft && manages} beforeLock={beforeLock}>
       {(key,reviewer) => <Form session={session} secret={key} reviewer={reviewer}
         blocked={blocked?.message ?? (manages ? "This wallet now manages the program." :
           project.address !== sandbox.address && !reviewer?.approval ? "The customer must approve the triager’s key." : undefined)}

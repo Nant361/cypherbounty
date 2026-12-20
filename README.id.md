@@ -39,7 +39,9 @@ npm run web:start
 
 Buka [Programs](http://127.0.0.1:3097/programs) dan pilih [Relay](http://127.0.0.1:3097/programs/0x95eac5E045B0131B9e2ae81D82e2EE1A04dA22AB) → **Onchain activity**. Alur ini hanya membaca testnet dan tidak memerlukan wallet. Perintah `seed` memeriksa deployment lalu memasukkan metadata dan bukti publik. Kunci pengguna, laporan dan ringkasan lokal tidak ikut tersalin.
 
-Di beranda, pilih **Log in**, lalu [pilih peran](frontend/docs/web.md#masuk-sesuai-peran). **Researcher** melacak laporan, **Customer** mendanai program, dan **Triager** meninjau laporan. Setelah memilih peran, hubungkan wallet dan konfirmasi pesan login. Buka **My work** untuk berpindah dashboard atau melihat undangan.
+Di beranda, pilih **Log in**, lalu [pilih peran](frontend/docs/web.md#masuk-sesuai-peran). **Researcher** mengirim laporan dan mengeklaim reward, **Customer** membuat dan mendanai program, dan **Triager** meninjau laporan yang ditugaskan kepadanya. Setelah memilih peran, hubungkan wallet dan konfirmasi pesan login.
+
+Menu **My work** mengikuti peran aktif. Pilih **Choose another role** untuk berganti peran dengan wallet yang sama. Hanya sesi Customer yang dapat mendaftarkan program baru. Untuk mengelola program yang sudah ada, gunakan wallet yang terdaftar di escrow.
 
 Untuk pengembangan cepat, jalankan `npm run web:dev` setelah `web:db`. Sandbox sudah tersedia dari manifest. Langkah `seed` dan `web:index` bersifat opsional untuk pengembangan. Untuk mencoba peran sendiri, buat [program baru](http://127.0.0.1:3097/programs/new) dengan wallet uji dan ikuti [panduan](frontend/docs/web.md). Perubahan kontrak memerlukan tBNB untuk gas.
 

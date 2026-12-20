@@ -13,7 +13,7 @@ import { readTransaction, send, waitForReceipt, withZama, settlement, type Call 
 import { parsePending, receiptOutcome, serializePending, withOriginal, type PendingTransaction } from "@/lib/receipt-recovery";
 import { useProgram, useProject } from "@/lib/use-program";
 import { useReports } from "@/lib/use-reports";
-import type { Session } from "./wallet";
+import { requireSessionRole, type Session } from "./wallet";
 import { Retry } from "./common";
 import { GasBalance } from "./gas-balance";
 
@@ -53,9 +53,10 @@ function OperationTime({ session, pending }: { session: Session; pending: Pendin
 function PendingOperation({ pending, waiting }: { pending: Pending; waiting: boolean }) {
   const { session, run, busy } = useActions();
   const claim = pending.operation === "Claim";
-  const rewards = useReports(session, "rewards", claim);
-  const mine = claim ? rewards.data?.some(report => report.awardId === pending.award)
-    : session.account === session.project.owner;
+  const researcher = session.login === "researcher";
+  const rewards = useReports(session, "rewards", claim && researcher);
+  const mine = claim ? researcher && rewards.data?.some(report => report.awardId === pending.award)
+    : session.login === "customer" && session.account === session.project.owner;
   const id = BigInt(pending.id);
   // Prepare only the public outcome. Private balances and signing stay behind explicit wallet actions.
   const proof = useQuery({
@@ -254,6 +255,7 @@ function WalletTransactions({ session, children }: { session: Session; children:
         throw new Notice("Finalize the pending operation before continuing.");
       }
       const call = await prepare();
+      await requireSessionRole(session.account, session.login);
       setMessage("Confirm the transaction in your wallet…");
       const tx = await send(session, call);
       const pending = { tx, finish, to: call.to, inputHash: keccak256(call.data), sentAt: Date.now() };

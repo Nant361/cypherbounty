@@ -10,7 +10,7 @@ import { rpcTransport } from "@shared/network";
 import { api } from "@/lib/api";
 import { returningLogin } from "@/lib/roles";
 import { Navbar } from "./navbar";
-import { LoginScope, WalletScope } from "./wallet";
+import { LoginScope, RoleBoundary, WalletScope } from "./wallet";
 
 function subscribeTheme(onChange: () => void) {
   const observer = new MutationObserver(onChange);
@@ -37,7 +37,7 @@ function Isolated({ children }: { children: ReactNode }) {
   return <QueryClientProvider client={client}><WalletScope>
     <a className="skip" href="#content">Skip to content</a>
     <Navbar key={pathname} pathname={pathname}/>
-    <main className="container" id="content">{children}</main>
+    <main className="container" id="content"><RoleBoundary>{children}</RoleBoundary></main>
     <footer className="container"><span>CipherBounty <span className="muted">/</span> BSC Testnet</span><Theme/></footer>
     <Toaster position="bottom-right" duration={3200} />
   </WalletScope></QueryClientProvider>;

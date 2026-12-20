@@ -38,7 +38,7 @@ export async function restoreDrill() {
     const seed = host + "/synthetic.sql", dump = host + "/synthetic.dump";
     await writeFile(seed, `
       SET search_path=cipherbounty;
-      INSERT INTO sessions VALUES ('s','fixture','local',now());
+      INSERT INTO sessions VALUES ('s','fixture','local',now(),'researcher');
       INSERT INTO challenges VALUES ('c','fixture','n','synthetic','local',now());
       INSERT INTO report_keys(vault,wallet,fingerprint,armor,signature)
         VALUES ('test','author','a','fixture','fixture'), ('test','triager','t','fixture','fixture');

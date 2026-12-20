@@ -54,7 +54,8 @@ async function session(t, options = {}) {
     phase:"Open",block:"100",cap:"100",settlement:172800,refundAfter:0,
     pending:null,timestamp: Math.floor(Date.now()/1000),...options.program,
   };
-  await page.route(origin+"/api/auth/session", route => route.fulfill({json:{wallet:options.signedOut ? null : wallet}}));
+  const role = options.path ? "researcher" : wallet === sandbox.triager ? "triager" : "customer";
+  await page.route(origin+"/api/auth/session", route => route.fulfill({json:options.signedOut ? {wallet:null} : {wallet,role}}));
   await page.route(origin+"/api/program",route => route.fulfill({json:state}));
   await page.route(origin+"/api/reports?*",route => route.fulfill({json:[]}));
   if (options.localReads) {
@@ -359,10 +360,14 @@ test("reward renewal targets only the matching report after unlock and flags the
 });
 
 test("empty reports respects the wallet role and intake status",async t=>{
-  for(const [wallet,phase,action] of [[sponsor,"Open","Open customer dashboard"],
+  for(const [wallet,phase,action] of [[sponsor,"Open","Use a researcher wallet"],
     [deployed.accounts.recipient,"Settled","Settled"],[deployed.accounts.recipient,"Open","Waiting for triager"]]){
     const {page,attempts}=await session(t,{wallet,path:"/reports",program:{phase,keyRegistered:false},localReads:[]});
     await page.locator("main").getByText(action,{exact:true}).waitFor();
+    if (wallet === sponsor) {
+      assert.equal(await link(page,"Open customer dashboard").count(),0);
+      assert.equal(await link(page.locator("main"),"Explore bounties").getAttribute("href"),"/programs");
+    }
     assert.equal(await link(page,"Submit report").count(),0);
     assert.equal(await page.locator("[name=passphrase]").count(),0);
     assert.deepEqual(attempts,[]);

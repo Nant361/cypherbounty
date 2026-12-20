@@ -3,9 +3,9 @@ import { ChevronRight } from "lucide-react";
 import { continueHere, logins, type Login } from "@/lib/roles";
 import styles from "./login.module.css";
 
-type ChoiceProps = { close?: () => void; local?: { pathname: string; choose: (role: Login) => void } };
+type ChoiceProps = { close?: () => void; select?: (role: Login) => void; local?: { pathname: string; choose: (role: Login) => void } };
 
-export function LoginChoices({ close, local }: ChoiceProps) {
+export function LoginChoices({ close, local, select }: ChoiceProps) {
   return <nav className={styles.roles} aria-label="Choose a role">
     {(Object.keys(logins) as Login[]).map(id => {
       const role = logins[id];
@@ -15,7 +15,8 @@ export function LoginChoices({ close, local }: ChoiceProps) {
       </>;
       return local && continueHere(local.pathname,id) ?
         <button type="button" key={id} onClick={() => local.choose(id)}>{label}</button> :
-        <Link key={id} href={"/login/" + id} onClick={close} prefetch={false}>{label}</Link>;
+        <Link key={id} href={"/login/" + id} onClick={close} prefetch={false}
+          onNavigate={select ? event => { event.preventDefault(); select(id); } : undefined}>{label}</Link>;
     })}
   </nav>;
 }

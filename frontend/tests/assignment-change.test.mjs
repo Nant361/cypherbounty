@@ -32,14 +32,19 @@ async function open(t, project, entry = "/triage") {
   });
   const snapshot = { project, phase: "Open", block: relay.firstBlock, timestamp: 100, pending: null,
     cap: project.cap, settlement: project.settlement, keyRegistered: true, keyApproved: true };
+  let role=entry==="/workspace"?"customer":"triager";
   await page.route(/^https?:\/\//, route => {
     const request = route.request();
     const url = new URL(request.url());
     if (url.origin !== origin) return route.abort();
     if (!url.pathname.startsWith("/api/")) return route.continue();
+    if (request.method()==="POST" && url.pathname==="/api/auth/role"){
+      role=request.postDataJSON().role;
+      return route.fulfill({json:{wallet,role}});
+    }
     if (request.method() === "GET") {
       switch (url.pathname + url.search) {
-        case "/api/auth/session": return route.fulfill({ json: { wallet } });
+        case "/api/auth/session": return route.fulfill({ json: { wallet, role } });
         // Only the scoped snapshot changes. Catalog and inbox reads can still finish with old data.
         case "/api/programs": return route.fulfill({ json: [project] });
         case "/api" + path: return route.fulfill({ json: snapshot });
@@ -58,16 +63,19 @@ async function open(t, project, entry = "/triage") {
 }
 
 async function checkUnassigned(page) {
-  await page.getByRole("heading", { name: "Researcher wallet" }).waitFor();
-  assert.equal(await link(page, "View my reports").getAttribute("href"), path + "/reports");
+  await page.getByRole("heading", { name: "No assignment for this wallet" }).waitFor();
+  assert.equal(await link(page, "View my reports").count(), 0);
   assert.equal(await link(page, "My work").getAttribute("href"), "/work");
   assert.equal(await button(page, "Accept triager role").count(), 0);
   assert.equal(await page.getByRole("navigation", { name: "Triager tools" }).count(), 0);
   await layout(page);
 }
 
-test("a legacy invitation still opens for a nominee who picked Customer",async t=>{
+test("a nominee who picked Customer must switch to Triager before accepting a legacy invitation",async t=>{
   const {page}=await open(t,{...original,nominee:wallet},"/workspace");
+  await button(page,"Switch to Triager").waitFor();
+  assert.equal(await button(page,"Accept triager role").count(),0);
+  await button(page,"Switch to Triager").click();
   await page.getByRole("heading",{name:"Triager invitation"}).waitFor({timeout:4000});
   assert.ok(await button(page,"Accept triager role").isEnabled());
   assert.equal(await link(page,"Review invitation").count(),0);

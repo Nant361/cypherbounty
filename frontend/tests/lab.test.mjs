@@ -28,15 +28,17 @@ async function open(t) {
 
 test("a role with two programs lets the wallet choose, switch and return to that role",async t=>{
   const project = {...lab.policy,address:lab.vault,owner:lab.owner};
+  const reversed = {...sandbox,title:"Other assignment",address:"0x1111111111111111111111111111111111111111",
+    owner:project.triager,triager:project.owner};
   const snapshot = {phase:"Open",keyRegistered:true,keyApproved:true,cap:"100",timestamp:1730000000,settlement:172800};
   for (const [login,role,wallet,section] of [["customer","Customer",lab.owner,"customer"],["triager","Triager",lab.policy.triager,"triage"]]) {
     const page = await open(t);
     await page.setViewportSize({width:390,height:844});
     const calls = [];
     await injectWallet(page,wallet,async method=>{calls.push(method);throw Error("No signing")});
-    await page.route(origin+"/api/auth/session",route=>route.fulfill({json:{wallet}}));
-    await page.route(origin+"/api/programs",route=>route.fulfill({json:[sandbox,project]}));
-    for (const path of ["/api/program","/api"+base]) {
+    await page.route(origin+"/api/auth/session",route=>route.fulfill({json:{wallet,role:login}}));
+    await page.route(origin+"/api/programs",route=>route.fulfill({json:[sandbox,project,reversed]}));
+    for (const path of ["/api/program","/api"+base,"/api/programs/"+reversed.address]) {
       await page.route(origin+path,route=>route.fulfill({json:snapshot}));
     }
     await page.route(/\/api\/(?:programs\/0x\w+\/)?reports\?/,route=>route.fulfill({json:[]}));
@@ -65,6 +67,21 @@ test("a role with two programs lets the wallet choose, switch and return to that
     assert.equal(await selector.inputValue(),lab.vault);
     await layout(page);
     await accessible(page);
+    assert.equal(await selector.locator("option").count(),2);
+    await link(page,"View program").click();
+    await page.waitForURL(origin+base);
+    const summary = page.locator("aside");
+    assert.equal(await link(summary,"Open "+role.toLowerCase()+" dashboard").getAttribute("href"),base+"/"+section);
+    assert.equal(await link(summary,"Submit report").count(),0);
+    await link(page,"All programs").click();
+    const other = page.locator(".program-item").filter({hasText:reversed.title});
+    await other.waitFor();
+    assert.equal(await link(page,"Create program").count(),login==="customer" ? 1 : 0);
+    await button(page,"My programs").click();
+    await other.waitFor({state:"hidden"});
+    assert.equal(await page.locator(".program-item").count(),2);
+    await button(page,"Show all programs").click();
+    await other.waitFor();
     assert.deepEqual(calls,[]);
     await page.close();
   }
@@ -196,12 +213,12 @@ test("Lab stays selected through Home and mobile navigation until an explicit Sa
   assert.equal(await link(main,"My reports").getAttribute("href"),"/reports");
 });
 
-async function startLoginFromPublicPage(page,path) {
+async function startLoginFromPublicPage(page,path,role="Researcher") {
   await page.goto(origin+path);
   await button(page.getByRole("banner"),"Log in").click();
   const chooser = page.getByRole("dialog",{name:"Log in as"});
-  await chooser.getByRole("link",{name:/^Researcher/}).click({timeout:4000});
-  await page.waitForURL(origin+"/login/researcher");
+  await chooser.getByRole("link",{name:new RegExp("^"+role)}).click({timeout:4000});
+  await page.waitForURL(origin+"/login/"+role.toLowerCase());
   await button(page,"Browser wallet").click();
   await button(page.locator("main"),"Sign in").waitFor();
   await page.goBack();
@@ -238,7 +255,7 @@ test("My programs clears on switch or disconnect without hiding public programs"
   await injectWallet(page,recipient,async method=>{attempts.push(method);throw Error("Signing disabled")});
   await page.route(origin+"/api/auth/session",r=>r.fulfill({json:{wallet:null}}));
   await page.route(origin+"/api/auth/logout",r=>r.fulfill({json:{ok:true}}));
-  await startLoginFromPublicPage(page,"/programs");
+  await startLoginFromPublicPage(page,"/programs","Customer");
   const labRow = page.locator(".program-item").filter({hasText:lab.policy.title});
   await labRow.waitFor();
   await button(page,"My programs").click();
@@ -272,7 +289,7 @@ test("the triager and sponsor can compare the full new key fingerprint before ap
     let available = triager;
     await page.setViewportSize({width:320,height:780});
     await injectWallet(page,wallet,async method=>{attempts.push(method);throw Error("Signing disabled")});
-    await page.route(origin+"/api/auth/session",r=>r.fulfill({json:{wallet}}));
+    await page.route(origin+"/api/auth/session",r=>r.fulfill({json:{wallet,role:triager ? "triager" : "customer"}}));
     await page.route(origin+"/api"+base+"/reports?view=inbox",r=>r.fulfill({json:[]}));
     await page.route(origin+"/api"+base+"/keys",r=>r.fulfill({json:{
       own:triager ? reviewer : null,reviewer:available ? reviewer : null,
@@ -304,7 +321,7 @@ test("switching the same wallet between escrows never reuses the other award or 
   const wallet = demo.accounts.recipient;
   await injectWallet(page,wallet,async method=>{attempts.push(method);throw Error("Signing disabled")});
   // Simulate the signed-in UI and one accepted report. Status and recipient still come from chain 97.
-  await page.route(origin+"/api/auth/session",r=>r.fulfill({json:{wallet}}));
+  await page.route(origin+"/api/auth/session",r=>r.fulfill({json:{wallet,role:"researcher"}}));
   await page.route(origin+"/api/reports?view=rewards",r=>r.fulfill({json:[]}));
   await page.route(origin+"/api"+base+"/reports?view=rewards",r=>r.fulfill({json:[{
     id:"12345678-1234-4333-8222-123456789abc",state:"Accepted",author:wallet,awardId:lab.awardId,
@@ -339,10 +356,8 @@ test("switching the same wallet between escrows never reuses the other award or 
   await link(page,"View program").click();
   await page.waitForURL(origin+base);
   await link(page,"All programs").click();
-  await button(page,"My programs").click();
-  await button(page,"Show all programs").waitFor();
-  assert.equal(await page.locator(".program-item").filter({hasText:lab.policy.title}).count(),0);
-  await button(page,"Show all programs").click();
   await page.locator(".program-item").filter({hasText:lab.policy.title}).waitFor();
+  assert.equal(await button(page,"My programs").count(),0);
+  assert.equal(await link(page,"Create program").count(),0);
   assert.deepEqual(attempts,[]);
 });

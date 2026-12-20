@@ -2,7 +2,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { sandbox, type Program, type Project } from "@shared/program";
-import { roleActions, roleFor, rolePath } from "@/lib/roles";
+import { roleFor } from "@/lib/roles";
 import { useProgram, useProject } from "@/lib/use-program";
 import { useIdentity } from "./wallet";
 import { Empty, Retry } from "./common";
@@ -29,7 +29,7 @@ export function IntakeGate({ children }: { children: ReactNode }) {
   const program = useProgram();
   const role = roleFor(project,account);
   if (role) return <Empty title="Use a researcher wallet"
-    action={<Link className="btn" href={rolePath(project,role)}>{roleActions[role]}</Link>}>
+    action={<Link className="btn" href="/programs">Explore bounties</Link>}>
     You manage {project.title} with this wallet. Switch wallets to submit a report.
   </Empty>;
   if (!program.data) return program.error ? <Retry retry={program.refetch}/> :

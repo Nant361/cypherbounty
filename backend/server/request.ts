@@ -51,13 +51,25 @@ export function cookie(res: NextResponse, origin: string, type: string, value: s
     path: "/", httpOnly: true, secure: origin.startsWith("https://"), sameSite: "strict", maxAge,
   });
 }
-export async function session(req: NextRequest, origin: string): Promise<Address> {
+export const loginRole = z.enum(["researcher", "customer", "triager"]);
+export type LoginRole = z.infer<typeof loginRole>;
+type Session = { wallet: Address; role: LoginRole };
+
+export function requireRole(active: LoginRole, required: LoginRole) {
+  if (active !== required) throw new Problem(403, "Switch to the correct role before continuing.");
+}
+
+export async function session(req: NextRequest, origin: string, changeTo?: LoginRole): Promise<Session> {
   const secret = req.cookies.get("cb-session")?.value;
   const expected = req.headers.get("x-cb-account");
   if (secret && expected && isAddress(expected)) {
-    const data = await db.query("SELECT wallet FROM sessions WHERE digest=$1 AND origin=$2 AND expires_at>now() AND wallet=$3",
-      [digest(secret), origin, getAddress(expected)]);
-    if (data.rowCount) return data.rows[0].wallet;
+    const conditions = "WHERE digest=$1 AND origin=$2 AND expires_at>now() AND wallet=$3";
+    const params = [digest(secret), origin, getAddress(expected)];
+    // A role change must match the same active session and cannot extend its lifetime.
+    const data = changeTo
+      ? await db.query<Session>(`UPDATE sessions SET role=$4 ${conditions} RETURNING wallet,role`, [...params,changeTo])
+      : await db.query<Session>(`SELECT wallet,role FROM sessions ${conditions}`, params);
+    if (data.rowCount) return data.rows[0];
   }
   throw new Problem(401, "Sign in with your active wallet.");
 }

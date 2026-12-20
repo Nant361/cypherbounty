@@ -18,7 +18,7 @@ export async function injectWallet(page, address, request, initialChain = 97, ap
     const listeners = new Map();
     const connected = () => sessionStorage.getItem("test-connected") === "yes";
     let accounts = [address];
-    let chainId = "0x" + initialChain.toString(16);
+    let chainId = sessionStorage.getItem("test-chain") ?? "0x" + initialChain.toString(16);
     function notify(name, data) {
       for (const handler of listeners.get(name) ?? []) handler(data);
     }
@@ -43,6 +43,7 @@ export async function injectWallet(page, address, request, initialChain = 97, ap
         if (method === "wallet_switchEthereumChain") {
           if (params[0].chainId !== "0x61") throw Error("Unexpected chain");
           chainId = "0x61";
+          sessionStorage.setItem("test-chain",chainId);
           notify("chainChanged", chainId);
           return null;
         }
