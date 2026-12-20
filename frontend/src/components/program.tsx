@@ -7,13 +7,14 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { parseAmount } from "@chain/src/input";
 import { days, explorer, programApi, programPath, sandbox, short, type Activity, type Program, type Project } from "@shared/program";
 import { useCatalog, useProgram, useProject } from "@/lib/use-program";
+import { roleActions, roleFor, rolePath } from "@/lib/roles";
 import { programSearch, replaceProgramView, useProgramLocation } from "@/lib/program-location";
 import type { Publication } from "@shared/correspondence";
 import { api } from "@/lib/api";
 import { useIdentity } from "./wallet";
 import { Back, CopyAddress, Empty, Retry, USDC } from "./common";
 import { ExampleCatalog } from "./example-catalog";
-import { intake, managesProgram } from "./intake";
+import { intake } from "./intake";
 import catalog from "./catalog.module.css";
 
 function Phase({ program, project }: { program?: Program; project: Project }) {
@@ -37,20 +38,20 @@ function Summary({ program, unavailable, checking, refresh }: {
 }) {
   const project = useProject();
   const { account } = useIdentity();
-  const manages = managesProgram(project, account);
+  const manages = roleFor(project, account);
   const blocked = program && intake(program, project);
   return <aside className="summary">
     <h2>Maximum reward · Testnet</h2>
     <div className={"price" + (project.cap.length > 5 ? " long-price" : "")}>
       <USDC /><strong>{program?.cap ?? project.cap}</strong><span>cUSDCMock</span></div>
-    {manages ? <Link className="btn wide" href={programPath(project, "workspace")}>Open workspace</Link> :
+    {manages ? <Link className="btn wide" href={rolePath(project, manages)}>{roleActions[manages]}</Link> :
       blocked && (program?.phase === "Open" || program?.phase === "Draft") ?
         <button className="btn secondary wide" disabled={checking} onClick={refresh}>
           <RefreshCw size={16} aria-hidden/>{checking ? "Checking…" : "Check again"}
         </button> :
       program?.phase === "Open" ? <Link className="btn wide" href={programPath(project,"submit")}>Submit report</Link> :
       <button className="btn wide" disabled>{program ? "Intake closed" : unavailable ? "Intake unavailable" : "Checking program…"}</button>}
-    <p className="secure"><LockKeyhole size={15} />{manages ? account === project.owner ? "Sponsor access" :
+    <p className="secure"><LockKeyhole size={15} />{manages ? account === project.owner ? "Customer access" :
       account === project.nominee ? "Triager invitation" : "Triager access" : blocked?.message ?? "Encrypted before upload"}</p>
     <Facts program={program}/>
   </aside>;
@@ -107,7 +108,7 @@ function Disclosures() {
   if (query.error) return <Retry retry={query.refetch} text="Could not load published summaries."/>;
   if (!query.data?.length) return null;
   return <section className="stack"><h2>Responsible disclosures</h2>
-    <p>These summaries were approved by both the sponsor and the researcher.</p>
+    <p>The customer and the researcher approved these summaries.</p>
     {query.data.map(item => <article key={item.date} className="stack-tight">
       <time className="subtle" dateTime={item.date}>{new Date(item.date).toLocaleDateString("en-GB")}</time>
       <p className="multiline">{item.text}</p>
@@ -137,7 +138,7 @@ function Info({ confirmed }: { confirmed: boolean }) {
         </section>
         <section><h2>Program contacts</h2>
           <dl className="facts settings">
-            <div><dt>Sponsor</dt><dd><CopyAddress value={project.owner}/></dd></div>
+            <div><dt>Customer</dt><dd><CopyAddress value={project.owner}/></dd></div>
             {project.initialTriager && project.initialTriager !== project.triager &&
               <div><dt>Initial triager</dt><dd><CopyAddress value={project.initialTriager}/></dd></div>}
             <div><dt>{project.version === 2 && !confirmed ? "Last known triager" : "Triager"}</dt>
@@ -176,7 +177,7 @@ function Info({ confirmed }: { confirmed: boolean }) {
         <section><h2>{demo ? "Sandbox rules" : "Testnet rules"}</h2><ol className="rules">
           <li>Use one test wallet for your report and reward. Keep a backup of your report key.</li>
           <li>Submit one synthetic issue per report. Never include passwords, wallet secrets or personal data.</li>
-          <li>The triager decides eligibility. The sponsor sets a reward within the public limit and available budget.</li>
+          <li>The triager decides eligibility. The customer sets a reward within the public limit and available budget.</li>
           <li>Only a reserved reward can be claimed. cUSDCMock is a test token with no financial value.</li>
         </ol></section>
         <section><h2>What stays private</h2><p>The report body, title and severity are encrypted. The server sees the accounts and review status. Wallet addresses, transaction times and outcomes are public.</p></section>
@@ -233,7 +234,7 @@ function ProgramItem({ project, search, read }: Row & { read: ReadStatus }) {
 function ProgramRow({ project, search, data, retry }: Row & { data?: Program; retry?: () => void }) {
   const { account } = useIdentity();
   const current = data?.project ?? project;
-  const role = current.owner === account ? "Sponsor" : current.triager === account ? "Triager" :
+  const role = current.owner === account ? "Customer" : current.triager === account ? "Triager" :
     account && current.nominee === account ? "Nominee" : null;
   return <li>
     <Link className={"item program-item " + catalog.row} href={programPath(project) + search}>
@@ -392,6 +393,6 @@ export function Catalog() {
       </nav>}
     </> : <Empty title="No matching programs">
       {open ? "Clear Open only to include programs that aren’t accepting reports." :
-        mine ? "This wallet has no matching sponsor or triager assignments." : "Try another name, escrow address, scope or version."}</Empty>)}
+        mine ? "This wallet has no matching customer or triager assignments." : "Try another name, escrow address, scope or version."}</Empty>)}
   </div>;
 }

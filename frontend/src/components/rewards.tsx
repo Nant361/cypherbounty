@@ -188,7 +188,7 @@ export function RewardsPage() {
     <ProgramSwitcher page="rewards"/>
     <AuthGate>{session => <Transactions session={session}>
       <Reveal kind="balance" label="Wallet balance" />
-      {session.project.version === 2 && <div className="stack-tight">
+      {session.project.version === 2 && <div className="stack-tight" id="reputation">
         <Reveal kind="reputation" label="Private earnings"/>
         <p className="subtle">Your reputation includes only paid rewards you choose to count for this program.</p>
       </div>}

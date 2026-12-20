@@ -30,7 +30,7 @@ export async function estimateDeployment(owner: Address, policy: Policy) {
 
 export async function deployProgram(owner: Address, wallet: WalletClient, policy: Policy, gas: bigint) {
   const signer = await assertWallet(wallet);
-  if (!isAddressEqual(signer.address, owner)) throw new Notice("Reconnect the sponsor wallet.");
+  if (!isAddressEqual(signer.address, owner)) throw new Notice("Reconnect the customer wallet.");
   const key = pendingKey(owner);
   if (localStorage.getItem(key)) {
     throw new Notice("A deployment already exists in this browser. Reload to check its transaction.");

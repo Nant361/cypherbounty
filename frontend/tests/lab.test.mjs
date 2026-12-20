@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { readKey } from "openpgp";
 import { makeKey } from "../src/lib/seal.ts";
-import { short } from "../../backend/shared/program.ts";
+import { sandbox, short } from "../../backend/shared/program.ts";
 import lab from "../../backend/packages/chain/deployments/bsc-lab.json" with {type:"json"};
 import demo from "../../backend/packages/chain/deployments/bsc-testnet.json" with {type:"json"};
 import web from "../../backend/packages/chain/deployments/bsc-web.json" with {type:"json"};
@@ -26,15 +26,59 @@ async function open(t) {
   return page;
 }
 
-test("public intake explains sponsor approval and allows a fresh check before wallet setup",async t=>{
+test("a role with two programs lets the wallet choose, switch and return to that role",async t=>{
+  const project = {...lab.policy,address:lab.vault,owner:lab.owner};
+  const snapshot = {phase:"Open",keyRegistered:true,keyApproved:true,cap:"100",timestamp:1730000000,settlement:172800};
+  for (const [login,role,wallet,section] of [["customer","Customer",lab.owner,"customer"],["triager","Triager",lab.policy.triager,"triage"]]) {
+    const page = await open(t);
+    await page.setViewportSize({width:390,height:844});
+    const calls = [];
+    await injectWallet(page,wallet,async method=>{calls.push(method);throw Error("No signing")});
+    await page.route(origin+"/api/auth/session",route=>route.fulfill({json:{wallet}}));
+    await page.route(origin+"/api/programs",route=>route.fulfill({json:[sandbox,project]}));
+    for (const path of ["/api/program","/api"+base]) {
+      await page.route(origin+path,route=>route.fulfill({json:snapshot}));
+    }
+    await page.route(/\/api\/(?:programs\/0x\w+\/)?reports\?/,route=>route.fulfill({json:[]}));
+    await page.route(/\/api\/(?:programs\/0x\w+\/)?keys$/,route=>route.fulfill({json:{own:null,reviewer:null}}));
+    await page.goto(origin+"/login/"+login);
+    await button(page.locator("main"),"Browser wallet").click();
+    const choices = page.locator("main").getByRole("link",{name:new RegExp("^"+role+" ")});
+    await choices.nth(1).waitFor();
+    assert.equal(await choices.count(),2);
+    await layout(page);
+    await choices.filter({hasText:lab.policy.title}).click();
+    await page.waitForURL(origin+base+"/"+section);
+    const tools = page.getByRole("navigation",{name:role+" tools"});
+    await tools.waitFor();
+    const selector = page.getByRole("combobox",{name:"Program"});
+    assert.equal(await selector.inputValue(),lab.vault);
+    await selector.selectOption(sandbox.address);
+    await page.waitForURL(origin+"/"+section);
+    await tools.waitFor();
+    assert.equal(await selector.inputValue(),sandbox.address);
+    await selector.selectOption(lab.vault);
+    await page.waitForURL(origin+base+"/"+section);
+    await tools.waitFor();
+    // Scoped page metadata can arrive after the controls when switching programs.
+    await page.waitForFunction(name=>document.title.includes(name),role+" dashboard · "+lab.policy.title);
+    assert.equal(await selector.inputValue(),lab.vault);
+    await layout(page);
+    await accessible(page);
+    assert.deepEqual(calls,[]);
+    await page.close();
+  }
+});
+
+test("public intake explains customer approval and allows a fresh check before wallet setup",async t=>{
   const page = await open(t);
   let keyApproved = false;
   await page.route(origin+"/api"+base,route=>route.fulfill({json:{phase:"Open",keyRegistered:true,keyApproved}}));
   await page.goto(origin+"/programs");
   const labRow = page.locator(".program-item").filter({hasText:lab.policy.title});
-  await labRow.getByText("Waiting for sponsor",{exact:true}).waitFor();
+  await labRow.getByText("Waiting for customer",{exact:true}).waitFor();
   await labRow.click();
-  await page.locator("aside").getByText(/sponsor must approve/).waitFor();
+  await page.locator("aside").getByText(/customer must approve/).waitFor();
   assert.equal(await link(page,"Submit report").count(),0);
   await page.setViewportSize({width:390,height:844});
   await layout(page);
@@ -47,7 +91,7 @@ test("public intake explains sponsor approval and allows a fresh check before wa
   keyApproved = true;
   await button(page,"Check again").click();
   await link(page,"Submit report").click();
-  await button(page.locator("main"),"Connect wallet").waitFor();
+  await button(page.locator("main"),"Choose role").waitFor();
 });
 
 test("both live escrows have distinct public policy, activity and scoped navigation",async t=>{
@@ -152,6 +196,19 @@ test("Lab stays selected through Home and mobile navigation until an explicit Sa
   assert.equal(await link(main,"My reports").getAttribute("href"),"/reports");
 });
 
+async function startLoginFromPublicPage(page,path) {
+  await page.goto(origin+path);
+  await button(page.getByRole("banner"),"Log in").click();
+  const chooser = page.getByRole("dialog",{name:"Log in as"});
+  await chooser.getByRole("link",{name:/^Researcher/}).click({timeout:4000});
+  await page.waitForURL(origin+"/login/researcher");
+  await button(page,"Browser wallet").click();
+  await button(page.locator("main"),"Sign in").waitFor();
+  await page.goBack();
+  await page.waitForURL(origin+path);
+  await ready(page);
+}
+
 test("the active program on Home is scoped to the connected wallet",async t=>{
   const page = await open(t);
   const {recipient,sponsor} = demo.accounts;
@@ -159,7 +216,7 @@ test("the active program on Home is scoped to the connected wallet",async t=>{
   await injectWallet(page,recipient,async method=>{attempts.push(method);throw Error("Signing disabled")});
   await page.route(origin+"/api/auth/session",r=>r.fulfill({json:{wallet:null}}));
   await page.route(origin+"/api/auth/logout",r=>r.fulfill({json:{ok:true}}));
-  await connect(page,base);
+  await startLoginFromPublicPage(page,base);
   await button(page,short(recipient)).waitFor();
   await link(page,"CipherBounty").click();
   await page.waitForURL(origin+"/");
@@ -181,7 +238,7 @@ test("My programs clears on switch or disconnect without hiding public programs"
   await injectWallet(page,recipient,async method=>{attempts.push(method);throw Error("Signing disabled")});
   await page.route(origin+"/api/auth/session",r=>r.fulfill({json:{wallet:null}}));
   await page.route(origin+"/api/auth/logout",r=>r.fulfill({json:{ok:true}}));
-  await connect(page,"/programs");
+  await startLoginFromPublicPage(page,"/programs");
   const labRow = page.locator(".program-item").filter({hasText:lab.policy.title});
   await labRow.waitFor();
   await button(page,"My programs").click();
@@ -197,7 +254,7 @@ test("My programs clears on switch or disconnect without hiding public programs"
   await button(page,"My programs").click();
   await button(page,short(sponsor)).click();
   await button(page,"Disconnect").click();
-  await button(page,"Connect wallet").waitFor();
+  await button(page,"Log in").waitFor();
   await labRow.waitFor();
   assert.equal(await button(page,"Clear filters").count(),0);
   assert.deepEqual(attempts,[]);
@@ -222,7 +279,7 @@ test("the triager and sponsor can compare the full new key fingerprint before ap
     }}));
     if(triager)await page.addInitScript(([key,value])=>localStorage.setItem(key,value),
       ["cipherbounty:pgp:"+lab.vault+":"+wallet,privateKey]);
-    await connect(page,base+"/workspace");
+    await connect(page,base+"/workspace",origin,triager ? "Triager" : "Customer");
     if(triager) {
       await page.locator('input[name="passphrase"]').fill(pass);
       await button(page,"Unlock key").click();

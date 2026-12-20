@@ -9,8 +9,8 @@ import styles from "@/app/overview.module.css";
 
 const roles = {
   Public: "Anyone can check the wallet addresses, timing and payment status. Minting and wrapping test tokens also reveal those amounts.",
-  Sponsor: "The sponsor checks the remaining budget, reads the triager’s recommendation and sets the reward. The technical report stays private.",
-  Triager: "The assigned triager reads the report and suggests a reward. That suggestion is separate from the amount the sponsor reserves.",
+  Customer: "The customer checks the remaining budget, reads the triager’s recommendation and sets the reward. The technical report stays private.",
+  Triager: "The assigned triager reads the report and suggests a reward. The customer decides how much to reserve.",
   Researcher: "The author reads their report and can reveal their reward once reserved. Only they can read the total of payouts they choose to record.",
 };
 type Role = keyof typeof roles;
@@ -24,7 +24,7 @@ function Field({ label, value }: { label: string; value: string | false }) {
 
 export function RolePreview() {
   const [role, setRole] = useState<Role>("Public");
-  const sponsor = role === "Sponsor", researcher = role === "Researcher", triager = role === "Triager";
+  const customer = role === "Customer", researcher = role === "Researcher", triager = role === "Triager";
   return <section id="privacy" className={styles.privacy} aria-labelledby="privacy-title">
     <div className={styles.compare}>
       <h2 id="privacy-title">Who can see what?</h2>
@@ -50,9 +50,9 @@ export function RolePreview() {
       <dl aria-label={role + " access"}>
         <div><dt>Claim status</dt><dd className={styles.paid}>Paid</dd></div>
         <Field label="Bug report" value={(researcher || triager) && "Readable"}/>
-        <Field label="Recommendation" value={(sponsor || triager) && "Readable"}/>
-        <Field label="Available budget" value={sponsor && "4 cUSDCMock"}/>
-        <Field label="Reward" value={(sponsor || researcher) && "1 cUSDCMock"}/>
+        <Field label="Recommendation" value={(customer || triager) && "Readable"}/>
+        <Field label="Available budget" value={customer && "4 cUSDCMock"}/>
+        <Field label="Reward" value={(customer || researcher) && "1 cUSDCMock"}/>
         <Field label="Opt-in earnings" value={researcher && "1 cUSDCMock"}/>
       </dl>
     </div>

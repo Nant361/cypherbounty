@@ -102,7 +102,7 @@ export async function resolveCase(wallet: Address, project: Project, id: string,
   if (wallet !== (fixing ? project.owner : row.author)) throw new Problem(403, "This wallet cannot change this status.");
   if (row.state !== (fixing ? "Accepted" : "Remediated")) throw new Problem(409, "The report status has changed.");
   const input = z.strictObject({ revision, url: z.string().max(256).optional() }).parse(data);
-  if (!fixing && input.url !== undefined) throw new Problem(400, "Only the sponsor can provide a merge link.");
+  if (!fixing && input.url !== undefined) throw new Problem(400, "Only the customer can provide a merge link.");
   if (input.url) await rateLimit(wallet, "proof");
   const proof = input.url ? await check(input.url) : null;
   const state = fixing ? "Remediated" : "Closed";

@@ -29,7 +29,7 @@ export async function send(session: Session, request: Call) {
   const [network, code] = await Promise.all([chain.getChainId(), chain.getCode({ address })]);
   if (network !== 97 || !code || keccak256(code) !== runtimeHash) throw new Notice("Cannot verify the program contract.");
   if (request.to !== address) {
-    if (session.project.owner !== session.account) throw new Notice("Use the sponsor wallet.");
+    if (session.project.owner !== session.account) throw new Notice("Use the customer wallet.");
     let operator;
     if (request.to === token) {
       try { operator = decodeFunctionData({ abi: tokenAbi, data: request.data }); } catch { /* Check wrap below. */ }

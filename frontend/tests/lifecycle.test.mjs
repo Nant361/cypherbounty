@@ -69,7 +69,17 @@ test("a signed report survives rotation, review, remediation, payout eligibility
   const signature = await author.signTypedData(awardConsentTypedData(vault,{recipient:author.address,awardId,nonce:1n,deadline:BigInt(deadline)}));
   const files = await readEvidence([new File([randomBytes(1024*1024)],"sample.txt",{type:"text/plain"})]);
   const fields = {title:"Private sample title",description:"An example report.",expected:"Refresh the page.",scope:"Wallet",severity:"Low",files};
-  const ciphertext = await sealReport(id,awardId,author.address,fields,a.key,await approve(first,b),first);
+  await approve(first,b);
+  // A previously registered key must keep working after the customer label changed.
+  const legacyKey = await sponsor.signMessage({message:[
+    "Approve this triager key for CipherBounty reports.", "BSC Testnet (97)",
+    "Escrow " + vault, "Sponsor " + sponsor.address, "Triager " + original.address,
+    "Fingerprint " + b.record.fingerprint, "Triager epoch 1",
+  ].join("\n")});
+  await db.query("UPDATE programs SET approval_signature=$1 WHERE vault=$2",[legacyKey,vault]);
+  const savedKey = (await (await keysFor(author.address,first)).json()).reviewer;
+  assert.equal(savedKey.approval,legacyKey);
+  const ciphertext = await sealReport(id,awardId,author.address,fields,a.key,savedKey,first);
   await submit(author.address,{id,ciphertext,consent:{awardId,nonce:"1",deadline,signature}},first,rpcFor(first));
   const one = async (account,p,view="mine") => (await reports(account.address,view,p,id)).json();
   const context = async (account) => (await caseContext(account.address,rotated,id)).json();
@@ -189,6 +199,17 @@ test("a signed report survives rotation, review, remediation, payout eligibility
     assert.deepEqual(await publication(),[]);
     await approve(sponsor,second);
     await assert.rejects(edit(author,{action:"publish",...second,text:text+" Oops"}),{status:400});
+    // The researcher approved before the rename, the customer afterwards.
+    const previous = async digest => author.signMessage({message:[
+      "I approve public release of this exact redacted summary on CipherBounty.",
+      "BSC Testnet (97)", "Escrow " + vault, "Report " + id, "Sponsor " + sponsor.address,
+      "Researcher " + author.address, "Revision 2", "Digest " + digest,
+    ].join("\n")});
+    const restoreApproval = async digest => db.query("UPDATE disclosures SET author_signature=$1 WHERE report_id=$2",
+      [await previous(digest), id]);
+    await restoreApproval(first.digest);
+    await assert.rejects(edit(author,{action:"publish",...second,text}),{status:409});
+    await restoreApproval(second.digest);
     await edit(author,{action:"publish",...second,text});
     const [article] = await publication();
     assert.deepEqual(Object.keys(article).sort(),["date","text"]);

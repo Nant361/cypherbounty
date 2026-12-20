@@ -99,7 +99,8 @@ test("public activity survives an unavailable program RPC while the private work
   await page.getByText("Settled",{exact:true}).waitFor();
   await page.getByText("Refund",{exact:true}).waitFor();
   down = true;
-  for(const [suffix,title] of [["workspace","Workspace"],["reports","My reports"],["rewards","Rewards"],["submit","Submit report"]]) {
+  for(const [suffix,title] of [["workspace","Workspace"],["customer","Customer dashboard"],["triage","Triager dashboard"],
+    ["reports","My reports"],["rewards","Rewards"],["submit","Submit report"]]) {
     await page.goto(origin+path+"/"+suffix);
     await page.getByText(/Could not confirm the current triager/).waitFor();
     await page.getByRole("heading",{name:title,exact:true}).waitFor();

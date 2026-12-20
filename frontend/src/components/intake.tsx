@@ -1,14 +1,15 @@
 "use client";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { programPath, sandbox, type Program, type Project } from "@shared/program";
+import { sandbox, type Program, type Project } from "@shared/program";
+import { roleActions, roleFor, rolePath } from "@/lib/roles";
 import { useProgram, useProject } from "@/lib/use-program";
 import { useIdentity } from "./wallet";
 import { Empty, Retry } from "./common";
 
 export function intake(program: Program, project: Project) {
   if (program.phase === "Draft") return {
-    label: "Awaiting funding", message: "The sponsor must fund the program before reports can open.",
+    label: "Awaiting funding", message: "The customer must fund the program before reports can open.",
   };
   if (program.phase !== "Open") return {
     label: program.phase, message: "This program no longer accepts reports.",
@@ -17,21 +18,18 @@ export function intake(program: Program, project: Project) {
     label: "Waiting for triager", message: "The triager must register a report key before you can submit.",
   };
   if (project.address !== sandbox.address && !program.keyApproved) return {
-    label: "Waiting for sponsor", message: "The sponsor must approve the triager’s key before you can submit.",
+    label: "Waiting for customer", message: "The customer must approve the triager’s key before you can submit.",
   };
   return null;
-}
-
-export function managesProgram(project: Project, account?: string) {
-  return !!account && [project.owner, project.triager, project.nominee].some(address => address === account);
 }
 
 export function IntakeGate({ children }: { children: ReactNode }) {
   const project = useProject();
   const { account } = useIdentity();
   const program = useProgram();
-  if (managesProgram(project, account)) return <Empty title="Use a researcher wallet"
-    action={<Link className="btn" href={programPath(project, "workspace")}>Open workspace</Link>}>
+  const role = roleFor(project,account);
+  if (role) return <Empty title="Use a researcher wallet"
+    action={<Link className="btn" href={rolePath(project,role)}>{roleActions[role]}</Link>}>
     You manage {project.title} with this wallet. Switch wallets to submit a report.
   </Empty>;
   if (!program.data) return program.error ? <Retry retry={program.refetch}/> :

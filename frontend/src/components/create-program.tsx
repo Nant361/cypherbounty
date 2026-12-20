@@ -6,6 +6,7 @@ import { ArrowUpRight, CheckCircle2, FileText, LockKeyhole } from "lucide-react"
 import type { Address, Hex } from "viem";
 import { policyHash, policySchema } from "@shared/policy";
 import { days, explorer, programPath, short, token, type Policy, type Project } from "@shared/program";
+import { roleActions, rolePath } from "@/lib/roles";
 import { errorLabel, Notice } from "@/lib/api";
 import { rememberProgram } from "@/lib/program-memory";
 import { useCatalog } from "@/lib/use-program";
@@ -69,7 +70,7 @@ function ReviewPolicy({ policy, owner }: { policy: Policy; owner: Address }) {
     <dl className="facts settings">
       <div><dt>Maximum reward</dt><dd>{policy.cap} cUSDCMock</dd></div>
       <div><dt>Settlement window</dt><dd>{days(policy.settlement)}</dd></div>
-      <div><dt>Sponsor</dt><dd><code>{owner}</code></dd></div>
+      <div><dt>Customer</dt><dd><code>{owner}</code></dd></div>
       <div><dt>Triager</dt><dd><code>{policy.triager}</code></dd></div>
       <div><dt>Reward token</dt><dd><CopyAddress value={token}/></dd></div>
       <div><dt>Policy hash</dt><dd><code>{policyHash(owner, policy)}</code></dd></div>
@@ -96,7 +97,7 @@ function Created({ project }: { project: Project }) {
     </div>
     <div className="end-actions">
       <Link href={programPath(project)} className="btn secondary">View program</Link>
-      <Link href={programPath(project,"workspace")} className="btn">Open workspace</Link>
+      <Link href={rolePath(project,"customer")} className="btn">{roleActions.customer}</Link>
     </div>
   </div>;
 }
@@ -296,7 +297,7 @@ export function CreateProgram() {
           </> : <>
             <dl className="facts settings">
               <div><dt>Network</dt><dd>BSC Testnet</dd></div>
-              <div><dt>Sponsor</dt><dd>{account ? <code>{short(account)}</code> : "Connect wallet"}</dd></div>
+              <div><dt>Customer</dt><dd>{account ? <code>{short(account)}</code> : "Log in as Customer"}</dd></div>
               <div><dt>Token</dt><dd>cUSDCMock</dd></div>
               {review && <div><dt>Estimated gas fee</dt><dd>{review.cost} tBNB</dd></div>}
             </dl>

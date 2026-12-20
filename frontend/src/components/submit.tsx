@@ -5,7 +5,8 @@ import { CheckCircle2, LockKeyhole } from "lucide-react";
 import type { PrivateKey } from "openpgp";
 import { AuthGate, useIdentity, type Session } from "./wallet";
 import { KeyGate } from "./report-key";
-import { intake, IntakeGate, managesProgram } from "./intake";
+import { intake, IntakeGate } from "./intake";
+import { roleFor } from "@/lib/roles";
 import { useSavedDraft } from "./draft-resume";
 import { RewardTerms } from "./payment-progress";
 import { Back, Dialog, Empty, Retry } from "./common";
@@ -201,12 +202,13 @@ function Submission() {
   const [receipt,setReceipt] = useState<Receipt>();
   const hasDraft = useSavedDraft(project.address, account) !== null;
   const blocked = program.data && intake(program.data, project);
-  const localOnly = hasDraft && (blocked || managesProgram(project, account));
+  const manages = !!roleFor(project, account);
+  const localOnly = hasDraft && (blocked || manages);
   const form = <AuthGate>{session =>
     <KeyGate key={session.account + project.address} session={session} requireReviewer={!hasDraft} beforeLock={beforeLock}>
       {(key,reviewer) => <Form session={session} secret={key} reviewer={reviewer}
-        blocked={blocked?.message ?? (managesProgram(project, account) ? "This wallet now manages the program." :
-          project.address !== sandbox.address && !reviewer?.approval ? "The sponsor must approve the triager’s key." : undefined)}
+        blocked={blocked?.message ?? (manages ? "This wallet now manages the program." :
+          project.address !== sandbox.address && !reviewer?.approval ? "The customer must approve the triager’s key." : undefined)}
         paused={!!program.error} beforeLock={beforeLock} onReceipt={setReceipt}/>}
     </KeyGate>}</AuthGate>;
   const { title } = project;
@@ -220,7 +222,7 @@ function Submission() {
     </Empty>}</AuthGate> :
       !program.data ? !program.error && <p role="status">Checking intake…</p> :
       localOnly ? form :
-      program.data.phase === "Draft" ? <Empty title="Awaiting funding">Reports open after the sponsor funds this program.</Empty> :
+      program.data.phase === "Draft" ? <Empty title="Awaiting funding">Reports open after the customer funds this program.</Empty> :
       program.data.phase !== "Open" ? <Empty title="Intake closed">This program no longer accepts reports.</Empty> :
       <IntakeGate>{form}</IntakeGate>}
     </div>

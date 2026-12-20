@@ -2,7 +2,7 @@
 
 [English](README.md) · [Panduan juri](frontend/docs/judges.md) · [Kesiapan mainnet](backend/docs/readiness.md)
 
-CipherBounty memisahkan isi laporan bug dari pembayaran reward. Researcher mengenkripsi laporan untuk dirinya dan triager. Sponsor menerima rekomendasi terpisah, lalu mencadangkan reward dengan Zama FHE. Researcher bisa memeriksa nominal yang diterima. Pengunjung bisa memeriksa status pembayaran di BSC Testnet.
+CipherBounty memisahkan isi laporan bug dari pembayaran reward. Researcher mengenkripsi laporan untuk dirinya dan triager. Customer menerima rekomendasi terpisah, lalu mencadangkan reward dengan Zama FHE. Researcher bisa memeriksa nominal yang diterima. Pengunjung bisa memeriksa status pembayaran di BSC Testnet.
 
 **Demo khusus chain 97 dengan cUSDCMock dan laporan sintetis.** Frontend dan PostgreSQL dijalankan lokal. Kontrak belum diaudit independen. Jangan gunakan dana mainnet, kunci produksi atau laporan kerentanan nyata.
 
@@ -39,6 +39,8 @@ npm run web:start
 
 Buka [Programs](http://127.0.0.1:3097/programs) dan pilih [Relay](http://127.0.0.1:3097/programs/0x95eac5E045B0131B9e2ae81D82e2EE1A04dA22AB) → **Onchain activity**. Alur ini hanya membaca testnet dan tidak memerlukan wallet. Perintah `seed` memeriksa deployment lalu memasukkan metadata dan bukti publik. Kunci pengguna, laporan dan ringkasan lokal tidak ikut tersalin.
 
+Di beranda, pilih **Log in**, lalu [pilih peran](frontend/docs/web.md#masuk-sesuai-peran). **Researcher** melacak laporan, **Customer** mendanai program, dan **Triager** meninjau laporan. Setelah memilih peran, hubungkan wallet dan konfirmasi pesan login. Buka **My work** untuk berpindah dashboard atau melihat undangan.
+
 Untuk pengembangan cepat, jalankan `npm run web:dev` setelah `web:db`. Sandbox sudah tersedia dari manifest. Langkah `seed` dan `web:index` bersifat opsional untuk pengembangan. Untuk mencoba peran sendiri, buat [program baru](http://127.0.0.1:3097/programs/new) dengan wallet uji dan ikuti [panduan](frontend/docs/web.md). Perubahan kontrak memerlukan tBNB untuk gas.
 
 ## Bukti BSC Testnet
@@ -56,9 +58,9 @@ Nominal sintetis itu sengaja dicantumkan dari hasil dekripsi oleh wallet yang be
 ## Cara kerjanya
 
 - **Satu escrow per program.** Aplikasi mencocokkan transaksi pembuatan, bytecode dan komitmen kebijakan sebelum mendaftarkan program. Program baru menggunakan V2. V1 tetap didukung tanpa mengubah kontrak yang sudah berjalan.
-- **Laporan privat.** Browser memakai OpenPGP untuk judul, severity, catatan dan lampiran. Kunci triager diverifikasi terhadap wallet dan persetujuan sponsor. Setelah rotasi, penulis memilih laporan yang akan dibagikan ulang.
+- **Laporan privat.** Browser memakai OpenPGP untuk judul, severity, catatan dan lampiran. Kunci triager diverifikasi terhadap wallet dan persetujuan customer. Setelah rotasi, penulis memilih laporan yang akan dibagikan ulang.
 - **Pembayaran.** Triager mengotorisasi penerima berdasarkan persetujuan EIP-712. Kontrak memeriksa nominal positif, batas dan anggaran secara terenkripsi. Setiap perpindahan dana menunggu finalisasi dengan bukti Zama. Hanya transfer penuh yang menjadi `Paid`.
-- **Setelah review.** Sponsor bisa mencatat PR GitHub yang sudah digabung. Researcher dapat mengonfirmasi perbaikan dan memilih untuk menghitung payout dalam total privat per program. Ringkasan publik perlu dua persetujuan untuk revisi yang sama dan langkah terbit tersendiri.
+- **Setelah review.** Customer bisa mencatat PR GitHub yang sudah digabung. Researcher dapat mengonfirmasi perbaikan dan memilih untuk menghitung payout dalam total privat per program. Ringkasan publik perlu dua persetujuan untuk revisi yang sama dan langkah terbit tersendiri.
 
 Alamat wallet, waktu, status, keikutsertaan reputasi, batas reward dan jumlah token saat wrapping tetap terlihat. API mengetahui metadata laporan. Mengganti triager tidak menghapus file lama di perangkat orang lain. [Diagram dan tabel akses](backend/docs/architecture.md) menjelaskan batas tiap lapisan.
 
@@ -76,6 +78,7 @@ Pasang [Foundry](https://getfoundry.sh/introduction/installation/) dan Chrome un
 | `npm run test:web:payment` | Progres, persetujuan, penanganan proof yang terlambat dan pemulihan di port 3097 |
 | `npm run benchmark` | Pengukuran klaim lokal, gangguan layanan simulasi dan pemulihan PostgreSQL. [Hasil benchmark](backend/docs/benchmarks.md) juga mencakup uji input proof melalui SDK. |
 | `npm run test:web:guide` | Navigasi demo, perbandingan akses, keyboard, layout dan penanganan RPC. Tambahkan `CB_VERIFY_LIVE=1` untuk memeriksa receipt langsung. |
+| `npm run test:web:roles` | Pilihan peran, tujuan setelah login, menu **My work** dan ketiga dashboard dengan wallet simulasi di port 3097 |
 | `npm run test:recovery` | Pemulihan PostgreSQL sementara, gangguan relayer dan finalisasi klaim yang tertunda |
 | `npm run web:types && npm run web:lint` | Tipe dan lint frontend serta API |
 | `npm run test:web && npm run test:web:db` | Kebijakan, envelope, riwayat, hak akses dan perubahan bersamaan di database sementara |

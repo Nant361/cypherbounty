@@ -8,8 +8,9 @@ import { Moon, Sun } from "lucide-react";
 import { Toaster } from "sonner";
 import { rpcTransport } from "@shared/network";
 import { api } from "@/lib/api";
+import { returningLogin } from "@/lib/roles";
 import { Navbar } from "./navbar";
-import { WalletScope } from "./wallet";
+import { LoginScope, WalletScope } from "./wallet";
 
 function subscribeTheme(onChange: () => void) {
   const observer = new MutationObserver(onChange);
@@ -55,11 +56,13 @@ function IdentityBoundary({ children }: { children: ReactNode }) {
   return <Isolated key={connection.address + "-" + connection.chainId}>{children}</Isolated>;
 }
 export function AppShell({ children }: { children: ReactNode }) {
+  // Restore only a connection that followed a role choice in this tab.
+  const [resume] = useState(returningLogin);
   const [config] = useState(() => createConfig({
     chains: [bscTestnet], ssr: true, connectors: [injected({ shimDisconnect: true })],
     transports: { [bscTestnet.id]: rpcTransport() },
   }));
-  return <WagmiProvider config={config}>
-    <IdentityBoundary>{children}</IdentityBoundary>
+  return <WagmiProvider config={config} reconnectOnMount={!!resume}>
+    <LoginScope initial={resume}><IdentityBoundary>{children}</IdentityBoundary></LoginScope>
   </WagmiProvider>;
 }

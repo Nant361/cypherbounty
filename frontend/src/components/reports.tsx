@@ -14,7 +14,7 @@ import { useLinkedReport, useReports } from "@/lib/use-reports";
 import { ProgramSwitcher } from "./program-switcher";
 import type { Content } from "@/lib/seal";
 import { Dialog, Retry, Empty } from "./common";
-import { intake, IntakeGate } from "./intake";
+import { IntakeGate } from "./intake";
 import { KeyGate } from "./report-key";
 import { DraftResume, useSavedDraft } from "./draft-resume";
 import { PaymentProgress, RewardTerms } from "./payment-progress";
@@ -69,7 +69,7 @@ function Renewal({ report, busy, renew }: { report: Report; busy: boolean; renew
 
 const decisions = {
   Accepted: { title: "Accept this report?", action: "Confirm acceptance",
-    detail: "You can then authorize a reward. The sponsor decides how much to reserve." },
+    detail: "You can then authorize a reward. The customer decides how much to reserve." },
   Duplicate: { title: "Mark this report as a duplicate?", action: "Confirm duplicate",
     detail: "The researcher will see Duplicate. This report will no longer qualify for a reward." },
   Rejected: { title: "Reject this report?", action: "Confirm rejection",
@@ -91,8 +91,9 @@ function EndedReward({ report }: { report: Report }) {
     <p>Reward status · {award.data.state}</p>;
 }
 
-function ReportRow({ report, secret, session, inbox, checkedAt, linked }: {
-  report: Report; secret: PrivateKey; session: Session; inbox: boolean; checkedAt: number; linked:boolean;
+function ReportRow({ report, secret, session, inbox, checkedAt, linked, onDecision, hint }: {
+  report: Report; secret: PrivateKey; session: Session; inbox: boolean; checkedAt: number; linked: boolean;
+  onDecision?: () => void; hint?: string;
 }) {
   const program = useProgram();
   const verified = !!program.data && !program.error;
@@ -138,6 +139,7 @@ function ReportRow({ report, secret, session, inbox, checkedAt, linked }: {
   }
   async function change(route: string, data: unknown) {
     await api(programApi(session.project, "reports/" + report.id + "/" + route), session.account, data);
+    if (route === "decision") onDecision?.();
     await Promise.all(["reports","case"].map(name => cache.invalidateQueries({queryKey:[name,session.project.address]})));
   }
   function decide(state: Review, revision = report.revision) {
@@ -169,6 +171,7 @@ function ReportRow({ report, secret, session, inbox, checkedAt, linked }: {
     }}>
       <LockKeyhole size={19}/><span className="grow"><strong>{reference}</strong>
         <small>{new Date(report.created).toLocaleDateString("en-GB")} · {short(report.author)}</small>
+        {hint && <small className="action-hint">{hint}</small>}
         {!inbox && report.needsHandoff && <small className="action-hint">Needs action · New triager</small>}
         {expired && canRenew && <ConsentHint report={report}/>}
         {(busy || pendingRead) && <small role="status">{busy ? "Saving…" : "Decrypting…"}</small>}
@@ -189,7 +192,7 @@ function ReportRow({ report, secret, session, inbox, checkedAt, linked }: {
         <button className="btn" disabled={busy} onClick={() => decide("In review")}>Start review</button>}
       {inbox && report.state === "In review" && <>
         {!verified ? <Retry retry={program.refetch} text="Check the reservation window before accepting."/> :
-          <p>{canRenew ? "Only the sponsor can reserve funds after you authorize the researcher’s wallet." :
+          <p>{canRenew ? "Only the customer can reserve funds after you authorize the researcher’s wallet." :
             "The reservation window has ended. You can record acceptance without a reward."}
             {deadline && " Reservation deadline · " + deadline}</p>}
         <div className="row">
@@ -224,8 +227,40 @@ function ReportRow({ report, secret, session, inbox, checkedAt, linked }: {
   </li>;
 }
 
-export function ReportList({ session, inbox = false }: { session: Session; inbox?: boolean }) {
-  const reports = useReports(session, inbox ? "inbox" : "mine");
+const inboxFilters = ["All", "New", "In review", "Resolved"] as const;
+export type InboxFilter = typeof inboxFilters[number];
+
+export function inboxGroup(state: Review) {
+  return state === "Submitted" ? "New" : state === "In review" ? "In review" : "Resolved";
+}
+
+export function InboxReports({ reports, session, secret, initialFilter, hint }: {
+  reports: Report[]; session: Session; secret: PrivateKey; initialFilter?: InboxFilter;
+  hint?: (report: Report) => string;
+}) {
+  // Follow a decision into its new filter so the open report and feedback editor stay mounted.
+  const [selection, setSelection] = useState<InboxFilter | { id: string }>(initialFilter ?? "All");
+  const followed = typeof selection !== "string" && reports.find(report => report.id === selection.id);
+  const filter = typeof selection === "string" ? selection : followed ? inboxGroup(followed.state) : "All";
+  const rows = filter === "All" ? reports : reports.filter(report => inboxGroup(report.state) === filter);
+  return <>
+    {initialFilter && <div className="tabs" role="group" aria-label="Filter reports">
+      {inboxFilters.map(name => <button type="button" key={name} aria-pressed={name === filter}
+        onClick={() => setSelection(name)}>{name}</button>)}
+    </div>}
+    {rows.length ? <ul className="items reports">{rows.map(report =>
+      <ReportRow key={report.id} linked={false} secret={secret} session={session} report={report} inbox
+        checkedAt={0} hint={hint?.(report)} onDecision={filter === "All" ? undefined : () => setSelection({ id: report.id })}/>
+    )}</ul> :
+      <Empty title={filter === "Resolved" ? "No resolved reports" : filter === "New" ? "No new reports" : "No reports in review"}
+        action={<button type="button" className="btn secondary" onClick={() => setSelection("All")}>Show all reports</button>}>
+        Check the full inbox for other reports.
+      </Empty>}
+  </>;
+}
+
+function ReportList({ session }: { session: Session }) {
+  const reports = useReports(session, "mine");
   const linked = useLinkedReport(session.project,"reports");
   const saved = useSavedDraft(session.project.address,session.account);
   const program = useProgram();
@@ -242,24 +277,19 @@ export function ReportList({ session, inbox = false }: { session: Session; inbox
   }
   if (reports.error) return <Retry retry={reports.refetch} text={errorLabel(reports.error)}/>;
   if (!reports.data) return <p role="status">Loading encrypted reports…</p>;
-  const blocked = program.data && intake(program.data, project);
-  if (!inbox && !reports.data.length && saved !== null) return <p>No submitted reports in {project.title} yet.</p>;
-  if (!inbox && !reports.data.length) return <IntakeGate><Empty title="No reports yet"
+  if (!reports.data.length && saved !== null) return <p>No submitted reports in {project.title} yet.</p>;
+  if (!reports.data.length) return <IntakeGate><Empty title="No reports yet"
     action={<Link className="btn" href={programPath(project, "submit")}>Submit report</Link>}>
     This wallet has no reports in {project.title}. You can switch programs above.
   </Empty></IntakeGate>;
   return <KeyGate session={session}>{secret => <>
-    <div className="between"><h2>{inbox ? "Triage inbox" : "Encrypted reports"}</h2>
+    <div className="between"><h2>Encrypted reports</h2>
       <button className="link" onClick={refresh} disabled={checking || reports.isFetching}><RefreshCw size={15}/>Refresh</button>
     </div>
-    {reports.data.length ? <ul className="items reports">{reports.data.map(report =>
-      <ReportRow key={report.id + (report.id === linked ? "-linked" : "")} linked={!inbox && report.id === linked}
+    <ul className="items reports">{reports.data.map(report =>
+      <ReportRow key={report.id + (report.id === linked ? "-linked" : "")} linked={report.id === linked}
         secret={secret} session={session} report={report}
-        inbox={inbox} checkedAt={reports.dataUpdatedAt} />)}</ul> :
-      <Empty title={blocked?.label ?? "No reports yet"}>
-        {blocked?.message ?? "New reports for " + project.title + " will appear here."}
-        {(project.triagerEpoch ?? 1) > 1 && " Earlier reports appear only after their authors share them with you."}
-      </Empty>}
+        inbox={false} checkedAt={reports.dataUpdatedAt} />)}</ul>
   </>}</KeyGate>;
 }
 export function ReportsPage() {

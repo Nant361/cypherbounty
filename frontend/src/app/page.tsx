@@ -9,7 +9,7 @@ export default function Home() {
       <div className={styles.intro}>
         <h1 id="pitch">Bug bounties with <span>private payouts.</span></h1>
         <p>Researchers send encrypted reports to the project’s triager.
-          Sponsors set rewards that Zama checks against a private budget.
+          Customers set rewards that Zama checks against a private budget.
           Anyone can verify a payout on BSC Testnet without seeing the amount.</p>
         <div className={styles.actions}>
           <Link href="/programs" prefetch={false} className="btn">Explore bounties</Link>

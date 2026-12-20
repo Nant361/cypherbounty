@@ -5,12 +5,21 @@ import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { createMessage, encrypt, readPrivateKey } from "openpgp";
 import { makeKey, openReport, sealReport, unlock } from "../src/lib/seal.ts";
 import { approvalStatement, escrow, keyStatement, triager } from "../../backend/shared/program.ts";
+import { publicationStatement } from "../../backend/shared/correspondence.ts";
 import { parseEnvelope } from "../../backend/server/envelope.ts";
 import { awardConsentTypedData } from "../../backend/packages/chain/src/input.ts";
 import { verifyTypedData } from "viem";
 
 const passphrase = () => randomBytes(24).toString("hex");
 const word = () => "0x" + randomBytes(32).toString("hex");
+
+test("both wallet approval prompts identify the program owner as Customer",()=>{
+  const project = { address: escrow.address, owner: privateKeyToAccount(generatePrivateKey()).address, triager };
+  for (const message of [approvalStatement(project, "sample"),publicationStatement(project,randomUUID(),triager,1,word())]) {
+    assert.ok(message.split("\n").includes("Customer " + project.owner));
+    assert.ok(!message.includes("Sponsor "));
+  }
+});
 
 test("backup and unlock are bound to the enrolled key", async () => {
   const pass = passphrase();

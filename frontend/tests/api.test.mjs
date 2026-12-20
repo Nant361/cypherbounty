@@ -9,6 +9,51 @@ import { accessible, layout, screenshot } from "./checks.mjs";
 import { sandbox } from "../../backend/shared/program.ts";
 import { checkChallenge, signInError } from "../src/lib/sign-in.ts";
 
+test("a wallet signs in once for all three role entry points and keeps only assigned tools",async t=>{
+  const browser = await launch();
+  t.after(()=>browser.close());
+  const context = await browser.newContext({viewport:{width:390,height:844},reducedMotion:"reduce"});
+  const page = await context.newPage();
+  page.setDefaultTimeout(12000);
+  const account = privateKeyToAccount(generatePrivateKey());
+  const signatures = [];
+  await injectWallet(page,account.address,async (method,[hex,from])=>{
+    assert.equal(method,"personal_sign");
+    assert.ok(isAddressEqual(account.address,from));
+    const message = hexToString(hex);
+    assert.ok(message.startsWith(origin+" wants you to sign in with your Ethereum account:"));
+    signatures.push(method);
+    return account.signMessage({message});
+  });
+  await page.goto(origin+"/login");
+  const choices = page.getByRole("navigation",{name:"Choose a role"});
+  await choices.waitFor();
+  assert.equal(await button(page,"Browser wallet").count(),0);
+  assert.equal(await button(page,"Connect wallet").count(),0);
+  await choices.getByRole("link",{name:/^Customer/}).click();
+  await page.waitForURL(origin+"/login/customer");
+  await button(page.locator("main"),"Browser wallet").click();
+  await page.getByRole("heading",{level:1,name:"Log in as Customer"}).waitFor();
+  await page.getByRole("heading",{level:2,name:"Confirm your wallet"}).waitFor();
+  await layout(page);
+  await accessible(page);
+  await screenshot(page,"customer-signature");
+  await button(page.locator("main"),"Sign in").click();
+  await page.getByRole("heading",{name:"No programs yet"}).waitFor();
+  await page.getByRole("link",{name:"Choose another role"}).click();
+  await page.getByRole("link",{name:/^Triager/}).click();
+  await page.getByRole("heading",{name:"No triage assignments"}).waitFor();
+  await page.getByRole("link",{name:"Choose another role"}).click();
+  await page.getByRole("link",{name:/^Researcher/}).click();
+  await page.getByRole("navigation",{name:"Researcher tools"}).waitFor();
+  assert.deepEqual(signatures,["personal_sign"]);
+  await page.locator(".wallet-btn").click();
+  await button(page,"Disconnect").click();
+  await page.getByRole("heading",{name:"Log in to continue"}).waitFor();
+  await button(page.locator("main"),"Choose role").waitFor();
+  assert.equal(await button(page,"Browser wallet").count(),0);
+});
+
 test("local SIWE session checks, private views, single-use challenge and logout", async t => {
   const client = await request.newContext({ baseURL: origin, extraHTTPHeaders: { Origin: origin } });
   t.after(() => client.dispose());
@@ -136,7 +181,7 @@ test("Workspace retries a pending signature with a fresh origin-bound message an
   await screenshot(page,"workspace-signed-in");
   await page.locator(".wallet-btn").click();
   await button(page,"Disconnect").click();
-  await main.getByText("Connect your wallet",{exact:true}).waitFor();
+  await main.getByText("Log in to continue",{exact:true}).waitFor();
   // A verified response alone must not unlock a private page if the session cookie is missing.
   await page.route(origin+"/api/auth/session",route=>route.fulfill({json:{wallet:null}}));
   await connect(page,"/workspace");
@@ -146,5 +191,5 @@ test("Workspace retries a pending signature with a fresh origin-bound message an
   assert.equal(await main.getByText("Researcher wallet",{exact:true}).count(),0);
   await page.locator(".wallet-btn").click();
   await button(page,"Disconnect").click();
-  await main.getByText("Connect your wallet",{exact:true}).waitFor();
+  await main.getByText("Log in to continue",{exact:true}).waitFor();
 });

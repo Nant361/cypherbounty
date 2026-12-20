@@ -10,7 +10,7 @@ import { statuses } from "@shared/program";
 import styles from "./playground.module.css";
 
 const { cases, permissions } = privacy;
-const roles = { outsider:"Public", owner:"Sponsor", triager:"Triager", researcher:"Researcher" };
+const roles = { outsider:"Public", owner:"Customer", triager:"Triager", researcher:"Researcher" };
 type Role = keyof typeof roles;
 const readers = Object.keys(roles) as Role[];
 const fields = {
@@ -40,7 +40,7 @@ export function Playground() {
   return <section className={styles.trial} aria-label="Reward simulation">
     <div className={styles.inputs}>
       <h2>Test a reservation</h2>
-      <p>The sponsor has {trace.before} cUSDCMock left. The public limit is {trace.cap} per reward.</p>
+      <p>The customer has {trace.before} cUSDCMock left. The public limit is {trace.cap} per reward.</p>
       <label htmlFor="request">Requested reward in cUSDCMock</label>
       <input id="request" inputMode="decimal" value={input} autoComplete="off" maxLength={24}
         onChange={event=>setInput(event.target.value)} aria-invalid={!result} aria-describedby="trial-note"/>
@@ -72,8 +72,8 @@ export function Playground() {
           </dd></div>)}
       </dl>
       <p>{role === "outsider" ? "The public sees the outcome, wallet addresses and timing. The reason for a decline stays private." :
-        role === "owner" ? "The sponsor sets the amount. Only the sponsor can read the remaining budget." :
-        role === "triager" ? "The triager suggests 10 in this example. They cannot read the sponsor’s final amount." :
+        role === "owner" ? "The customer sets the amount and is the only one who can read the remaining budget." :
+        role === "triager" ? "The triager suggests 10 in this example. They cannot read the customer’s final amount." :
         "The researcher can read the reward after the escrow reserves it."}</p>
     </div>
   </section>;

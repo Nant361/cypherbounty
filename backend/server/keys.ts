@@ -1,6 +1,6 @@
 import { readKey } from "openpgp";
-import { verifyMessage, type Address } from "viem";
-import { approvalStatement, sandbox, type KeyRecord, type Project } from "@shared/program";
+import type { Address } from "viem";
+import { verifyStoredKeyApproval, sandbox, type KeyRecord, type Project } from "@shared/program";
 import { db } from "./db";
 import { parseEnvelope } from "./envelope";
 import { Problem } from "./request";
@@ -21,9 +21,9 @@ export async function sealedFor(ciphertext: string, project: Project, sender: Ad
   ]);
   if (!author || !recipient || sender === receiver) throw new Problem(409, "Both parties need separate report keys.");
   if (checkApproval && project.address !== sandbox.address && (recipient.wallet !== project.triager ||
-    !recipient.approval || !await verifyMessage({
-      address: project.owner, message: approvalStatement(project, recipient.fingerprint), signature: recipient.approval,
-    }))) throw new Problem(409, "The sponsor must first approve the current triager key.");
+    !recipient.approval || !await verifyStoredKeyApproval(project, recipient.fingerprint, recipient.approval))) {
+    throw new Problem(409, "The customer must first approve the current triager key.");
+  }
   const envelope = await parseEnvelope(ciphertext);
   if (!envelope) throw new Problem(400, "Expected a sealed message.");
   const ids = await Promise.all([author, recipient].map(async record => {

@@ -25,6 +25,9 @@
   content:"";position:absolute;bottom:0;inset-inline:14px;height:2px;background:currentColor;
 }
 .desktop .panel {position:absolute;top:100%;left:0;padding-top:9px;width:244px}
+.desktop .panel[data-work=true] {width:324px}
+.panel[data-work=true] .links > div a {align-items:flex-start;gap:2px;padding:10px 12px}
+.panel[data-work=true] .context {border-block:1px solid var(--edge);margin-top:6px}
 .links {padding:6px}
 .context {
   padding:8px 12px 12px;border-bottom:1px solid var(--edge);margin-bottom:4px;

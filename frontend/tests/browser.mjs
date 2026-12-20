@@ -61,9 +61,19 @@ export async function injectWallet(page, address, request, initialChain = 97, ap
   }, { address, initialChain, origin:appOrigin });
 }
 
-export async function connect(page, path, appOrigin = origin) {
+export async function chooseRole(page, role) {
+  const dialog = page.getByRole("dialog",{name:"Log in as"});
+  await dialog.getByRole("button",{name:new RegExp("^"+role+"\\b")}).click();
+  await page.getByRole("dialog",{name:"Log in as "+role}).waitFor();
+}
+
+export async function connect(page, path, appOrigin = origin, role) {
   await page.goto(appOrigin + path, { waitUntil: "domcontentloaded" });
-  await page.locator(".wallet-btn").click();
+  await button(page.getByRole("banner"),"Log in").click();
+  const section = new URL(path,appOrigin).pathname.split("/").at(-1);
+  const choice = role ?? (["workspace","customer","sponsor","new"].includes(section) ? "Customer" :
+    section === "triage" ? "Triager" : "Researcher");
+  await chooseRole(page,choice);
   await button(page, "Browser wallet").click();
 }
 

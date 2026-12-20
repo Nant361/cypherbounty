@@ -105,7 +105,7 @@ export async function verifyDeployment(owner: Address, policy: Policy, hash: Hex
       (tx.chainId !== undefined && tx.chainId !== 97) ||
       !isAddressEqual(receipt.contractAddress, getContractAddress({ from: owner, nonce: BigInt(tx.nonce) })) ||
       tx.input !== deploymentData(owner, policy)) {
-    throw new Problem(422, "Deployment does not match this sponsor, escrow build or program policy.");
+    throw new Problem(422, "Deployment does not match this customer, escrow build or program policy.");
   }
   const address = getAddress(receipt.contractAddress);
   if (address === sandbox.address || address === policy.triager) throw new Problem(422, "Invalid escrow address.");

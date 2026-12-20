@@ -1,0 +1,41 @@
+.page {
+  width:min(100%,480px);
+  margin:clamp(36px,8vh,92px) auto 0;
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:24px;
+}
+.page h1 {font-size:clamp(26px,4vw,32px);letter-spacing:-.04em;line-height:1.2}
+.page header {display:grid;gap:10px}
+.page .action {display:grid;gap:12px}
+.page :global(.empty) {padding:28px 20px}
+.page :global(.empty) h2 {font-size:20px}
+.page > a {justify-self:start}
+.roles {
+  border:1px solid var(--solid);
+  border-radius:12px;
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+}
+.roles > :is(a,button) {
+  display:flex;
+  text-align:left;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  padding:16px;
+  color:var(--sub);
+}
+.roles > :first-child {border-radius:11px 11px 0 0}
+.roles > :last-child {border-radius:0 0 11px 11px}
+.roles > * + * {border-top:1px solid var(--edge)}
+.roles > :hover {background:var(--paper);color:var(--ink)}
+.roles > :active {background:var(--press)}
+.roles strong,.roles small {display:block}
+.roles strong {line-height:22px;letter-spacing:-.2px;font-size:16px}
+.roles small {margin-top:3px;line-height:20px;text-wrap:pretty}
+:global(dialog) .roles > :is(a,button) {padding:12px 14px}
+@media (max-width:450px) {
+  :global(dialog) .roles > :is(a,button) {padding:10px 12px}
+  .roles small {font-size:13px;line-height:18px}
+}

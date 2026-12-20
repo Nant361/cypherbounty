@@ -5,7 +5,7 @@ import { z } from "zod";
 import { Notice } from "./api";
 import { evidence } from "./evidence";
 import { contents, type Contents, type Message } from "@shared/correspondence";
-import { approvalStatement, keyStatement, sandbox, type KeyRecord, type Report } from "@shared/program";
+import { verifyStoredKeyApproval, keyStatement, sandbox, type KeyRecord, type Report } from "@shared/program";
 
 const fields = z.strictObject({
   title: z.string().trim().min(3).max(140),
@@ -85,9 +85,10 @@ export async function sealReport(id: string, awardId: string, account: Address, 
   const parsed = fields.safeParse(data);
   if (!parsed.success || !project.scope.includes(parsed.data.scope)) throw new Notice("Complete each field before submitting your report.");
   const reviewKey = await verifiedPublicKey(reviewer, project.triager, project.address);
-  if (project.address !== sandbox.address && (!reviewer.approval || !await verifyMessage({
-    address: project.owner, message: approvalStatement(project, reviewer.fingerprint), signature: reviewer.approval,
-  }))) throw new Notice("The sponsor must approve the registered triager key.");
+  if (project.address !== sandbox.address && (!reviewer.approval ||
+    !await verifyStoredKeyApproval(project, reviewer.fingerprint, reviewer.approval))) {
+    throw new Notice("The customer must approve the registered triager key.");
+  }
   const text = JSON.stringify({ id, awardId, account, vault: project.address, fields: parsed.data,
     epoch: project.triagerEpoch, reviewer: project.version === 2 ? project.triager : undefined });
   return encrypt({

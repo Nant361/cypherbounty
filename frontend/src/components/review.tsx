@@ -88,11 +88,11 @@ function Compose({ session,report,secret,kind,target,send }: Props & {
         <label>Suggested cUSDCMock<input name="amount" inputMode="decimal" maxLength={21} required placeholder="0.00"
           value={fields.amount ?? ""} onChange={e=>local.edit({...fields,amount:e.target.value})}/></label>
       </div>}
-      <label>{recommendation ? "Rationale for sponsor" : "Feedback for researcher"}
+      <label>{recommendation ? "Rationale for customer" : "Feedback for researcher"}
         <textarea name="note" rows={3} required minLength={3} maxLength={2000} value={fields.text}
           onChange={e=>local.edit({...fields,text:e.target.value})}/>
-        <small>Only you and the {recommendation ? "sponsor" : "researcher"} can read this note. You can send it once.
-          {recommendation && " Leave out technical details. The sponsor decides the actual amount."}</small></label>
+        <small>Only you and the {recommendation ? "customer" : "researcher"} can read this note. You can send it once.
+          {recommendation && " Leave out technical details. The customer decides the actual amount."}</small></label>
       {local.message && <small role={local.warning ? "alert" : "status"}>{local.message}</small>}
       <div className="row">
         <button className="btn" type="submit">{recommendation ? "Send recommendation" : "Send feedback"}</button>
@@ -114,7 +114,7 @@ export function Handoff({session,report,secret,clear}: Props & {clear:Content}) 
     setBusy(true); setError("");
     try {
       const { reviewer } = await api<Registry>(programApi(project,"keys"),account);
-      if (!reviewer?.approval) throw new Notice("Wait for the sponsor to approve the new triager key.");
+      if (!reviewer?.approval) throw new Notice("Wait for the customer to approve the new triager key.");
       const { sealReport } = await import("@/lib/seal");
       const ciphertext = await sealReport(report.id,report.awardId,account,clear,secret,reviewer,project);
       await assertWallet(session.wallet);
@@ -127,9 +127,9 @@ export function Handoff({session,report,secret,clear}: Props & {clear:Content}) 
     <h3>The program changed triagers</h3>
     <p>Your report is still encrypted for the previous triager. You decide whether to share it again.</p>
     <CopyAddress value={project.triager} full/>
-    {account === project.triager ? <p>You can’t review your own report. Ask the sponsor to assign a different triager.</p> :
+    {account === project.triager ? <p>You can’t review your own report. Ask the customer to assign a different triager.</p> :
       project.keyApproved ? <button className="btn secondary" disabled={busy} onClick={()=>setConfirm(true)}>
-        Share with new triager</button> : <p>Waiting for the sponsor to approve the new key.</p>}
+        Share with new triager</button> : <p>Waiting for the customer to approve the new key.</p>}
     {error && <p role="alert">{error}</p>}
     {confirm && <Dialog title="Share this report again?" close={()=>setConfirm(false)}>
       <p>Your browser will re-encrypt the report and all evidence for you and the following wallet.
@@ -202,7 +202,7 @@ export function ReviewDetails(props: Props & {inbox?: boolean; canRecommend?: bo
       <Compose {...props} kind="feedback" target={report.authorKey} send={send}/>}
     {inbox && props.canRecommend && current.state === "Accepted" && !sent("recommendation") &&
       (data.partner ? <Compose {...props} kind="recommendation" target={data.partner} send={send}/> :
-        <p>The sponsor needs to create a key in Reviews before you can recommend a reward.</p>)}
+        <p>The customer needs to create a key in Reviews before you can recommend a reward.</p>)}
     {sponsor && current.state === "Accepted" && <section className="stack divided">
       <h3>Record a fix</h3>
       <label>Public GitHub pull request (optional)<input value={url} type="url" maxLength={256} autoComplete="off"

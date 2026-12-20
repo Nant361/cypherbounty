@@ -1,4 +1,4 @@
-import { formatUnits, getAddress, keccak256, toHex, type Address, type Hex, parseAbi } from "viem";
+import { formatUnits, getAddress, keccak256, toHex, type Address, type Hex, parseAbi, verifyMessage } from "viem";
 import deployment from "@chain/deployments/bsc-testnet.json";
 import { programEscrowAbi } from "@chain/src/abiV2";
 
@@ -78,9 +78,16 @@ export const keyStatement = (account: Address, fingerprint: string, vault = escr
   "Register my CipherBounty report encryption key.", "BSC Testnet (97)",
   "Escrow " + vault, "Account " + account, "Fingerprint " + fingerprint,
 ].join("\n");
-export const approvalStatement = (project: Project, fingerprint: string) => [
+export const approvalStatement = (project: Project, fingerprint: string, ownerLabel: "Customer" | "Sponsor" = "Customer") => [
   "Approve this triager key for CipherBounty reports.", "BSC Testnet (97)",
-  "Escrow " + project.address, "Sponsor " + project.owner,
+  "Escrow " + project.address, ownerLabel + " " + project.owner,
   "Triager " + project.triager, "Fingerprint " + fingerprint,
   ...(project.version === 2 ? ["Triager epoch " + project.triagerEpoch] : []),
 ].join("\n");
+
+// Stored approvals predate the Customer label. New approvals always use the current statement.
+export async function verifyStoredKeyApproval(project: Project, fingerprint: string, signature: Hex) {
+  const signed = { address: project.owner, signature };
+  return await verifyMessage({ ...signed, message: approvalStatement(project, fingerprint) }) ||
+    await verifyMessage({ ...signed, message: approvalStatement(project, fingerprint, "Sponsor") });
+}

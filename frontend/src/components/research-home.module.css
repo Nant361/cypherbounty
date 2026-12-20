@@ -1,0 +1,13 @@
+.program {
+  display:block;
+  min-height:44px;
+}
+.program small {
+  display:block;
+  font-weight:400;
+  letter-spacing:normal;
+}
+.program:hover {text-decoration:underline;text-underline-offset:4px}
+
+/* Each program determines its follow-ups after the reward check completes. */
+.emptyResult:not(:only-child) {display:none}

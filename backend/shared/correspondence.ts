@@ -29,10 +29,11 @@ export type Publication = { text: string; date: string };
 export function disclosureDigest(text: string, salt: Hex) {
   return keccak256(toHex(JSON.stringify(["CipherBounty/redaction/1", salt, disclosureText.parse(text)])));
 }
-export function publicationStatement(project: Project, id: string, author: Address, revision: number, digest: Hex) {
+export function publicationStatement(project: Project, id: string, author: Address, revision: number, digest: Hex,
+  ownerLabel: "Customer" | "Sponsor" = "Customer") {
   return [
     "I approve public release of this exact redacted summary on CipherBounty.",
-    "BSC Testnet (97)", "Escrow " + project.address, "Report " + id, "Sponsor " + project.owner,
+    "BSC Testnet (97)", "Escrow " + project.address, "Report " + id, ownerLabel + " " + project.owner,
     "Researcher " + author, "Revision " + revision, "Digest " + digest,
   ].join("\n");
 }

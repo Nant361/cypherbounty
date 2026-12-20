@@ -84,7 +84,7 @@ export function DisclosureEditor({ context, session, report, secret, send }: {
           <small>20 to 3,000 characters. Remove names, addresses, private links, amounts and technical details.</small></label>
         <div className="stack-tight"><strong>Public preview</strong>
           <p className="excerpt multiline">{text.trim() || "Your summary will appear here."}</p></div>
-        <p>Only you and the {sponsor ? "researcher" : "sponsor"} can read this draft.
+        <p>Only you and the {sponsor ? "researcher" : "customer"} can read this draft.
           {current && " Saving a revision clears both approvals."}</p>
         {local.message && <small role={local.warning ? "alert" : "status"}>{local.message}</small>}
         {conflict && <div className="stack-tight">
@@ -110,7 +110,7 @@ export function DisclosureEditor({ context, session, report, secret, send }: {
             <p className="excerpt multiline">{draft.text}</p></div>
           <dl className="facts settings">
             <div><dt>Researcher</dt><dd>{current.authorApproved ? "Approved" : "Pending"}</dd></div>
-            <div><dt>Sponsor</dt><dd>{current.sponsorApproved ? "Approved" : "Pending"}</dd></div>
+            <div><dt>Customer</dt><dd>{current.sponsorApproved ? "Approved" : "Pending"}</dd></div>
           </dl>
           <p>Your signature lets either party publish this exact summary once both parties approve it.</p>
           <div className="row">

@@ -60,6 +60,7 @@ jobs:
           trap 'kill "$server" 2>/dev/null || true' EXIT
           curl --fail --retry 15 --retry-connrefused --retry-delay 1 --silent --output /dev/null http://127.0.0.1:3097/api/programs
           npm run test:web:smoke
+          npm run test:web:roles
           npm run test:web:payment
           npm run test:web:guide
       - name: Stop the database

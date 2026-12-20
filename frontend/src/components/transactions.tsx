@@ -155,7 +155,7 @@ function WalletTransactions({ session, children }: { session: Session; children:
   async function refresh() {
     void cache.invalidateQueries({ queryKey: ["gas", session.account] });
     await cache.invalidateQueries({ predicate: q => q.queryKey[1] === project.address &&
-      ["program","award","operator","reports","balance","activity","reputation","wrapping","keys","case"].includes(String(q.queryKey[0])) });
+      ["program","award","award-summary","operator","reports","balance","activity","reputation","wrapping","keys","case"].includes(String(q.queryKey[0])) });
   }
   // The history queue holds only public hashes. Saving a link never repeats a wallet call.
   function updateLinks(tx: Hex, saved: boolean) {

@@ -5,11 +5,13 @@ import { useEffect } from "react";
 import { programPath, short, type Project } from "@shared/program";
 import { useCatalog, useProject, ProjectContext, useProgram } from "@/lib/use-program";
 import { rememberProgram } from "@/lib/program-memory";
+import { roleFor, roleNames } from "@/lib/roles";
 import { useIdentity } from "./wallet";
 import { Back, Retry } from "./common";
 
 type Selection = { project: Project; publicPage?: boolean; composing?: boolean; children: React.ReactNode };
-const titles = { workspace: "Workspace", reports: "My reports", rewards: "Rewards", submit: "Submit report" };
+const titles = { workspace: "Workspace", customer: "Customer dashboard", triage: "Triager dashboard",
+  reports: "My reports", rewards: "Rewards", submit: "Submit report" };
 
 function useRememberProgram(project: Project, available: boolean) {
   const { account, isReconnecting } = useIdentity();
@@ -43,8 +45,10 @@ function CurrentAssignment({ project, publicPage, composing, children }: Selecti
 }
 
 function AssignmentUnavailable({ retry }: { retry: () => void }) {
-  const route = usePathname().split("/").at(-1);
-  const page = route === "reports" || route === "rewards" || route === "submit" ? route : "workspace";
+  const segment = usePathname().split("/").at(-1);
+  const route = segment === "sponsor" ? "customer" : segment;
+  const page = route === "reports" || route === "rewards" || route === "submit" ||
+    route === "customer" || route === "triage" ? route : "workspace";
   return <div className="page narrow stack">
     <Back href="/programs">All programs</Back>
     <h1>{titles[page]}</h1>
@@ -58,24 +62,30 @@ export function ProgramSwitcher({ page }: { page: keyof typeof titles }) {
   const catalog = useCatalog();
   const { account } = useIdentity();
   const router = useRouter();
-  const workspace = page === "workspace";
   const registered = catalog.data ?? [];
   const all = registered.some(p => p.address === current.address) ?
     registered.map(p => p.address === current.address ? current : p) : [current, ...registered];
-  const role = (p: Project) => p.owner === account ? "Sponsor" : p.triager === account ? "Triager" :
-    p.nominee && p.nominee === account ? "Nominee" : null;
-  const options = all.filter(p => !workspace || !account || role(p) || p.address === current.address);
+  const options = all.filter(p => {
+    if (p.address === current.address || !account) return true;
+    if (page === "workspace") return !!roleFor(p, account);
+    if (page === "customer" || page === "triage") return roleFor(p, account) === page;
+    return true;
+  });
   return <>
     <div className="program-switch">
-      <label>Program
+      <label><span>Program</span>
         <select aria-label="Program" value={current.address} disabled={!catalog.data}
           onChange={event => {
             const next = options.find(p => p.address === event.target.value);
             if (next) router.push(programPath(next, page));
           }}>
-          {options.map(p => <option key={p.address} value={p.address}>
-            {p.title}{role(p) ? " · " + role(p) : ""} · {short(p.address)}
-          </option>)}
+          {options.map(p => {
+            const role = roleFor(p, account);
+            const showRole = role && role !== page;
+            return <option key={p.address} value={p.address}>
+              {p.title}{showRole ? " · " + roleNames[role] : ""}{options.length > 1 ? " · " + short(p.address) : ""}
+            </option>;
+          })}
         </select>
       </label>
       <Link href={programPath(current)} className="btn secondary">View program</Link>

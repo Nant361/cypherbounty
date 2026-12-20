@@ -26,7 +26,7 @@ export async function disclosures(project: Project) {
 export async function editDisclosure(wallet: Address, project: Project, id: string, data: unknown) {
   const row = await authorizedCase(wallet, project, id);
   const sponsor = wallet === project.owner;
-  if (!sponsor && wallet !== row.author) throw new Problem(403, "Only the researcher and sponsor can review a disclosure.");
+  if (!sponsor && wallet !== row.author) throw new Problem(403, "Only the researcher and customer can review a disclosure.");
   if (!["Remediated","Closed"].includes(row.state)) throw new Problem(409, "Mark the issue remediated first.");
   const body = input.parse(data);
   await rateLimit(wallet,"disclosure");
@@ -55,14 +55,18 @@ export async function editDisclosure(wallet: Address, project: Project, id: stri
     if (!saved.rowCount) throw stale();
   } else {
     if (disclosureDigest(body.text,body.salt) !== digest) throw new Problem(400, "The redacted summary has changed.");
+    // Either party may have approved this exact revision before the owner label changed.
+    const oldMessage = publicationStatement(project, id, row.author, revision, digest, "Sponsor");
+    const approved = async (address: Address, signature: Hex) =>
+      await verifyMessage({ address, message, signature }) || await verifyMessage({ address, message: oldMessage, signature });
     await transaction(async client => {
       const result = await client.query<{ author_signature: Hex; sponsor_signature: Hex }>(
         `SELECT author_signature,sponsor_signature FROM disclosures WHERE report_id=$1 AND revision=$2
          AND digest=$3 AND published_at IS NULL FOR UPDATE`,[id,revision,digest]);
       const current = result.rows[0];
       if (!current?.author_signature || !current.sponsor_signature ||
-          !await verifyMessage({ address: row.author, message, signature: current.author_signature }) ||
-          !await verifyMessage({ address: project.owner, message, signature: current.sponsor_signature })) {
+          !await approved(row.author, current.author_signature) ||
+          !await approved(project.owner, current.sponsor_signature)) {
         throw new Problem(409, "Both parties must approve this exact revision before publication.");
       }
       await client.query("UPDATE disclosures SET published_text=$2,published_at=now() WHERE report_id=$1",[id,body.text]);

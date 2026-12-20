@@ -83,7 +83,7 @@ export function Rotation({ nominee }: { nominee?: boolean }) {
   const valid = address && ![zeroAddress,project.owner,project.triager,project.address,token].includes(address);
   if (nominee) return <section className="panel stack">
     <h2>Triager invitation</h2>
-    <p>The sponsor nominated this wallet. Accepting ends the current triager’s inbox access. Register your key for approval after you accept.</p>
+    <p>The customer nominated this wallet. Accepting ends the current triager’s inbox access. Register your key for approval after you accept.</p>
     <CopyAddress value={session.account} full/>
     <button className="btn" disabled={disabled} onClick={() => run("Checking invitation…",async () => ({
       to: project.address, data: encodeFunctionData({abi:escrow.abi,functionName:"acceptTriage"}),
@@ -100,7 +100,7 @@ export function Rotation({ nominee }: { nominee?: boolean }) {
     </> : <>
       <label>New triager wallet<input value={candidate} autoComplete="off" spellCheck={false} maxLength={42}
         placeholder="0x…" onChange={e=>setCandidate(e.target.value)}/></label>
-      {!!candidate && !valid && <p role="alert">Use a different wallet from the sponsor, current triager, token and escrow.</p>}
+      {!!candidate && !valid && <p role="alert">Choose a wallet address that differs from the customer, current triager, token and escrow addresses.</p>}
       <button className="btn secondary" disabled={disabled || !valid} onClick={() => setConfirm(address)}>Review nomination</button>
     </>}
     {confirm && <Dialog title={confirm === zeroAddress ? "Cancel nomination?" : "Nominate this wallet?"}

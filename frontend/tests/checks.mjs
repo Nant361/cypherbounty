@@ -3,7 +3,9 @@ import { AxeBuilder } from "@axe-core/playwright";
 import { join } from "node:path";
 
 export async function ready(page) {
-  await page.locator(".wallet-btn:enabled").waitFor();
+  if (/^\/login(?:\/|$)/.test(new URL(page.url()).pathname)) {
+    await page.locator("main h1").waitFor();
+  } else await page.locator(".wallet-btn:enabled").waitFor();
   await page.evaluate(async () => {
     await document.fonts.ready;
     await Promise.all(Array.from(document.images, image => image.decode()));
@@ -39,7 +41,10 @@ export async function layout(page) {
       broken: Array.from(document.images).some(i => !i.naturalWidth || !i.hasAttribute("alt")) };
   });
   assert.equal(state.h1, 1);
-  assert.ok(state.nonempty && !state.overlay && state.lang === "en" && state.title.includes("CipherBounty"));
+  assert.ok(state.nonempty, "The main content is missing");
+  assert.ok(!state.overlay, "Next.js error overlay is open");
+  assert.equal(state.lang, "en");
+  assert.match(state.title, /CipherBounty/);
   assert.equal(state.broken, false);
   assert.equal(state.width, state.scrollWidth, "document overflow at " + state.width);
   assert.deepEqual(state.overflow, [], "out-of-bounds elements at " + state.width + " " + state.overflow);

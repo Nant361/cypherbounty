@@ -115,7 +115,8 @@ test("three signed-in browsers keep the reviews separate and require fresh conse
           }
         }
       });
-      await connect(p,path+(role==="writer"?"/reports":"/workspace"),origin);
+      await connect(p,path+(role==="writer"?"/reports":"/workspace"),origin,
+        role==="writer" ? "Researcher" : role==="reviewer" ? "Triager" : "Customer");
       await signIn(p);
       if (role==="owner") await button(p,"Reviews").click();
       await p.locator("input[name=backup]").setInputFiles({

@@ -65,6 +65,10 @@ test("one V2 browser award passes through private review, revision, claim, opt-i
       await delay(150);
     }
     assert.equal((await fetch(api)).status,200,"Test app did not reach the local RPC");
+    // Compile both routes before the dev server has any unlocked workspaces to reload.
+    for (const route of ["/dashboard",path+"/triage"]) {
+      assert.equal((await fetch(origin+route)).status,200);
+    }
     browser = await launch();
     const logged = fn=>async(...args)=>{
       try { return await fn(...args); }
@@ -117,8 +121,10 @@ test("one V2 browser award passes through private review, revision, claim, opt-i
         }
         return wallet.signMessage({message});
       }),97,origin);
-      await connect(page,path+(wallet===author?"/submit":"/workspace"),origin);
+      await connect(page,path+(wallet===author?"/submit":wallet===triager?"/triage":"/customer"),origin);
       await signIn(page);
+      if(wallet===triager) await button(page,"Report inbox").click();
+      if(wallet===sponsor) await button(page,"Funding").click();
       return page;
     }
     async function key(page,wallet,create=false) {
@@ -136,7 +142,7 @@ test("one V2 browser award passes through private review, revision, claim, opt-i
     const reviewer = await login(triager);
     await key(reviewer,triager,true);
     assert.deepEqual(await readiness(), ["Open",true,false]);
-    await reviewer.getByText("Waiting for sponsor",{exact:true}).waitFor({timeout:6000});
+    await reviewer.getByText("Waiting for customer",{exact:true}).waitFor({timeout:6000});
     const owner = await login(sponsor);
     await button(owner,"Review key").click();
     await button(owner,"Approve key").click();
@@ -354,9 +360,14 @@ test("one V2 browser award passes through private review, revision, claim, opt-i
     await button(owner,"Mark remediated").click();
     await button(owner,"Confirm remediation").click();
     await button(owner,"Draft summary").waitFor();
-    await writer.goto(origin+path+"/reports");
+    const sponsorSession = await owner.evaluateHandle(() => document);
+    await writer.goto(origin+"/dashboard");
+    const followUp = writer.getByRole("link",{name:/Verify fix for/});
+    assert.equal(await followUp.getAttribute("href"),path+"/reports#report-"+report.id);
+    await followUp.click();
     await key(writer,author);
-    await row(writer).click();
+    await writer.getByText(title,{exact:true}).waitFor();
+    assert.equal(await row(writer).getAttribute("aria-expanded"),"true");
     await button(writer,"Confirm fix and close").click();
     await button(writer,"Close report").click();
     await writer.locator(".review-log").getByText("Closed",{exact:true}).waitFor();
@@ -368,6 +379,9 @@ test("one V2 browser award passes through private review, revision, claim, opt-i
     await button(writer,"Withdraw approval").waitFor();
     const published = async ()=>(await fetch(api+"/disclosures")).json();
     assert.deepEqual(await published(),[]);
+    assert.equal(await sponsorSession.evaluate(doc=>doc===document).catch(()=>false),true,
+      "the sponsor page reloaded while the researcher closed their report");
+    await sponsorSession.dispose();
     await button(owner,"Sync review").click();
     await button(owner,"Read encrypted draft").click();
     await owner.getByText(summary,{exact:true}).waitFor();

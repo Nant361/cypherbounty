@@ -60,7 +60,7 @@ export function TriagerApproval({ session, openReviews }: { session: Session; op
     {opening && <p className="hint">{program.phase === "Open" ? <><Check size={16}/>First deposit confirmed</> :
       program.pending?.operation === "Deposit" ? "Finalize your first deposit above." : "Fund the escrow below and finalize your first deposit."}</p>}
     {opening && !registry.data.own && <div className="stack-tight divided">
-      <small>A sponsor key is optional for opening reports. Create one to read private reward recommendations.</small>
+      <small>A customer key is optional for opening reports. Create one to read private reward recommendations.</small>
       <button type="button" className="link setup-toggle" onClick={openReviews}>Set up recommendation key</button>
     </div>}
     {reviewer && confirming === reviewer.fingerprint && <Dialog title="Approve triager key" close={() => setConfirming(undefined)}>

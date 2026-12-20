@@ -116,7 +116,7 @@ async function session(t, options = {}) {
     }
     return route.continue();
   });
-  await connect(page,options.path || "/workspace");
+  await connect(page,options.path || "/workspace",origin,wallet === sandbox.triager ? "Triager" : undefined);
   return {page, attempts};
 }
 
@@ -238,7 +238,7 @@ test("reward progress distinguishes eligibility, revision, the reservation cutof
   await accessible(page);
   options.awardStatus = 3;
   await page.reload();
-  await page.getByText(/sponsor can revise the amount/).waitFor();
+  await page.getByText(/customer can revise the amount/).waitFor();
   await page.route(origin+"/api/program",route=>route.fulfill({json:{
     phase:"Intake closed",pending:null,timestamp:200,refundAfter:200,
   }}));
@@ -359,7 +359,7 @@ test("reward renewal targets only the matching report after unlock and flags the
 });
 
 test("empty reports respects the wallet role and intake status",async t=>{
-  for(const [wallet,phase,action] of [[sponsor,"Open","Open workspace"],
+  for(const [wallet,phase,action] of [[sponsor,"Open","Open customer dashboard"],
     [deployed.accounts.recipient,"Settled","Settled"],[deployed.accounts.recipient,"Open","Waiting for triager"]]){
     const {page,attempts}=await session(t,{wallet,path:"/reports",program:{phase,keyRegistered:false},localReads:[]});
     await page.locator("main").getByText(action,{exact:true}).waitFor();

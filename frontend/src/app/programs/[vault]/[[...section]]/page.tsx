@@ -25,19 +25,22 @@ export async function generateMetadata({ params }: Props) {
   const { vault, section } = await params;
   const project = await resolve(vault);
   const names: Record<string, string> = { workspace: "Workspace", submit: "Submit report",
+    customer: "Customer dashboard", sponsor: "Customer dashboard", triage: "Triager dashboard",
     reports: "My reports", rewards: "Rewards" };
   return { title: section ? names[section[0]] + " · " + project.title : project.title };
 }
 
 export default async function ScopedPage({ params }: Props) {
   const { vault, section } = await params;
-  const page = section?.join("/");
-  if (page && !["workspace", "reports", "rewards", "submit"].includes(page)) notFound();
+  const segment = section?.join("/");
+  const page = segment === "sponsor" ? "customer" : segment;
+  if (page && !["workspace", "customer", "triage", "reports", "rewards", "submit"].includes(page)) notFound();
   const project = await resolve(vault);
   // V2 gets its latest assignment and snapshot together from the program endpoint.
   const initial = page || project.version === 2 ? undefined : await publicSnapshot(project).catch(() => undefined);
   return <SelectedProgram project={project} publicPage={!page} composing={page === "submit"}>
-    {page === "workspace" ? <Workspace/> : page === "reports" ? <ReportsPage/> :
+    {page === "customer" || page === "triage" ? <Workspace requested={page}/> :
+      page === "workspace" ? <Workspace/> : page === "reports" ? <ReportsPage/> :
       page === "rewards" ? <RewardsPage/> : page === "submit" ? <SubmitPage/> :
       <ProgramDetail initial={initial}/>}
   </SelectedProgram>;

@@ -45,9 +45,9 @@ export function KeyGate({ session, children, requireReviewer, beforeLock, onLock
   if (!registry.data) return <p role="status">Checking report keys…</p>;
   const { own, reviewer } = registry.data;
   if (requireReviewer && (!reviewer || (project.address !== sandbox.address && !reviewer.approval))) {
-    return <Empty title={reviewer ? "Waiting for sponsor approval" : "Waiting for the triager’s key"}
+    return <Empty title={reviewer ? "Waiting for customer approval" : "Waiting for the triager’s key"}
       action={<button className="btn secondary" disabled={registry.isFetching} onClick={() => registry.refetch()}>Check again</button>}>
-      {reviewer ? "The sponsor must confirm the triager’s key before you can submit." :
+      {reviewer ? "The customer must confirm the triager’s key before you can submit." :
         "The assigned triager must register a public key in the workspace before you can encrypt a report."}
     </Empty>;
   }
@@ -157,7 +157,7 @@ export function KeyGate({ session, children, requireReviewer, beforeLock, onLock
         <strong>Report key fingerprint</strong>
         <code>{own.fingerprint}</code>
         <CopyPublic fingerprint={own.fingerprint}/>
-        <p>Share this fingerprint with the sponsor for approval. Keep the backup and passphrase private.</p>
+        <p>Share this fingerprint with the customer for approval. Keep the backup and passphrase private.</p>
       </div>}
     {children(key, reviewer)}
   </>;

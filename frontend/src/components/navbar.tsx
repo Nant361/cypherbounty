@@ -9,15 +9,19 @@ import { purgeExpiredDrafts } from "@/lib/report-draft";
 import { sandbox, short } from "@shared/program";
 import { Bnb, Modal } from "./common";
 import { useIdentity, WalletButton } from "./wallet";
+import { WorkLinks } from "./my-work";
 import styles from "./navbar.module.css";
 
-function sections(program: string) {
+function sections(program: string, signedIn: boolean) {
   return [
     { name: "Projects", links: [
       { href: program + "/workspace", label: "Workspace", icon: LayoutDashboard },
       { href: "/programs/new", label: "Create program", icon: Plus },
     ] },
-    { name: "Researchers", links: [
+    signedIn ? { name: "My work", links: [
+      { href: program + "/reports", label: "My reports", icon: FileText },
+      { href: program + "/rewards", label: "Rewards", icon: Wallet },
+    ] } : { name: "Researchers", links: [
       { href: program + "/reports", label: "My reports", icon: FileText },
       { href: program + "/rewards", label: "Rewards", icon: Wallet },
       { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
@@ -39,9 +43,9 @@ function CreateLink({ children }: { children: React.ReactNode }) {
 type Disclosure = { name: string; hover: boolean; program: string };
 
 export function Navbar({ pathname }: { pathname: string }) {
-  const { account, isReconnecting } = useIdentity();
+  const { account, isReconnecting, signedIn } = useIdentity();
   const scoped = pathname.match(/^\/programs\/0x[a-fA-F0-9]{40}(?=\/|$)/)?.[0];
-  const sandboxPage = ["/workspace", "/reports", "/rewards", "/submit"].includes(pathname);
+  const sandboxPage = ["/workspace", "/customer", "/sponsor", "/triage", "/reports", "/rewards", "/submit"].includes(pathname);
   const [mobile, setMobile] = useState(false);
   const [open, setOpen] = useState<Disclosure>();
   const desktop = useRef<HTMLElement>(null);
@@ -93,10 +97,12 @@ export function Navbar({ pathname }: { pathname: string }) {
   function groups() {
     const program = scoped ?? open?.program ?? "";
     const address = program.slice("/programs/".length) || sandbox.address;
-    return sections(program).map(({ name, links }) => {
+    return sections(program, signedIn).map(({ name, links }) => {
       const expanded = open?.name === name;
-      const id = "nav-" + name;
-      const active = links.some(link => link.href === pathname);
+      const work = name === "My work";
+      const id = "nav-" + name.replaceAll(" ", "-");
+      const active = work ? /\/(work|dashboard|customer|sponsor|triage|reports|rewards|submit)$/.test(pathname) :
+        links.some(link => link.href === pathname);
       return <div key={name} className={styles.group}
         onPointerEnter={event => {
           if (mobile || event.pointerType !== "mouse" || expanded || desktop.current?.querySelector("a:focus-visible")) return;
@@ -113,15 +119,16 @@ export function Navbar({ pathname }: { pathname: string }) {
           {name}
           {mobile && (expanded ? <Minus size={18} aria-hidden/> : <Plus size={18} aria-hidden/>)}
         </button>
-        <div id={id} className={styles.panel} hidden={!expanded}>
+        <div id={id} className={styles.panel} data-work={work} hidden={!expanded}>
           {expanded && <div className={styles.links}>
-            {name === "Projects" && <p className={styles.context} id={id + "-program"}>
+            {work && <WorkLinks close={close}/>}
+            {(name === "Projects" || work) && <p className={styles.context} id={id + "-program"}>
               <span>{programTitle(account,address) ?? "Selected program"}</span>
               <code>{short(address)}</code>
             </p>}
             {links.map(({ href, label, icon: Icon }) => {
               const item = <Link key={href} href={href} prefetch={false}
-                aria-describedby={label === "Workspace" ? id + "-program" : undefined}
+                aria-describedby={work || label === "Workspace" ? id + "-program" : undefined}
                 aria-current={pathname === href ? "page" : undefined} onClick={close}>
                 <Icon size={17} aria-hidden/>{label}
               </Link>;

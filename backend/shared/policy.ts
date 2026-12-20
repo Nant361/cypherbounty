@@ -20,7 +20,7 @@ export function policySchema(owner: Address) {
       .refine(list => new Set(list.map(v => v.toLowerCase())).size === list.length, "Remove duplicate scope items."),
     rules: text(10, 3000, "Rules"),
     triager: z.string().trim().refine(v => isAddress(v) && getAddress(v) !== zeroAddress &&
-      getAddress(v) !== owner && getAddress(v) !== token, "Use a valid, nonzero triager address different from the sponsor and token.")
+      getAddress(v) !== owner && getAddress(v) !== token, "Use a valid, nonzero triager address different from the customer and token.")
       .transform(v => getAddress(v)),
     cap: z.string().trim().transform((v, ctx) => {
       try { return display(parseAmount(v)); }

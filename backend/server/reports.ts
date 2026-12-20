@@ -50,7 +50,7 @@ export async function register(wallet: Address, data: unknown, project = sandbox
 
 export async function approveKey(wallet: Address, data: unknown, project: Project) {
   if (project.owner !== wallet || project.address === sandbox.address) {
-    throw new Problem(403, "Only the sponsor of a new program can approve its triager key.");
+    throw new Problem(403, "Only the customer can approve a new program’s triager key.");
   }
   const input = z.strictObject({ fingerprint: z.string().regex(/^[0-9a-f]{40,64}$/), signature }).parse(data);
   const reviewer = await registered(project.address, project.triager);
